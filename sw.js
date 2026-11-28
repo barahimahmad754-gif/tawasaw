@@ -38,15 +38,21 @@ self.addEventListener('push', e => e.waitUntil((async () => {
     badge: 'icon-192.png',
     requireInteraction: (n.priority || 3) >= 4,
     vibrate: (n.priority || 3) >= 4 ? [200, 100, 200, 100, 300] : [150],
-    data: { taskId: n.taskId || '' },
-    actions: n.taskId ? [{ action: 'yes', title: '✅ نعم' }, { action: 'no', title: '❌ لا' }] : [],
+    data: { taskId: n.taskId || '', link: n.link || '' },
+    actions: !n.taskId ? []
+      : n.link ? [{ action: 'yes', title: '✅ نعم' }, { action: 'open', title: '▶️ افتح الرابط' }]
+      : [{ action: 'yes', title: '✅ نعم' }, { action: 'no', title: '❌ لا' }],
   })));
 })()));
 
 self.addEventListener('notificationclick', e => {
   const n = e.notification;
-  const taskId = (n.data || {}).taskId;
+  const taskId = (n.data || {}).taskId, link = (n.data || {}).link;
   n.close();
+  if (e.action === 'open' && /^https?:\/\//i.test(link || '')) {
+    e.waitUntil(self.clients.openWindow(link));
+    return;
+  }
   if (taskId && (e.action === 'yes' || e.action === 'no')) {
     e.waitUntil((async () => {
       try {

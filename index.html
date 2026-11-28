@@ -412,6 +412,7 @@ function taskCard(t){
       <span class="pill">🔁 ${intervalText(t.interval)}</span>
       ${t.private ? '<span class="pill">🔒 خاصة</span>' : others.length ? '<span class="pill shared">👥 مشتركة</span>' : ''}
     </div>
+    ${safeLink(t.link) ? `<a class="btn ghost" style="width:100%;margin-top:12px;text-decoration:none;color:var(--brand-2);border:1.5px dashed var(--line)" href="${esc(safeLink(t.link))}" target="_blank" rel="noopener noreferrer">▶️ افتح الرابط${v === 'yes' ? '' : ' — إن لم تُنجزها بعد'}</a>` : ''}
     <div class="answer">
       <button class="btn-ans yes ${v==='yes'?'on':''}" data-act="ans" data-id="${t.id}" data-v="yes">✅ نعم</button>
       <button class="btn-ans no ${v==='no'?'on':''}" data-act="ans" data-id="${t.id}" data-v="no">لا</button>
@@ -420,6 +421,7 @@ function taskCard(t){
     ${others.length ? `<div class="partners">${others.map(id => partnerRow(t, id)).join('')}</div>` : ''}
   </div>`;
 }
+function safeLink(u){ return /^https?:\/\/[^\s<>"']+$/i.test(String(u || '')) ? u : ''; }
 function partnerRow(t, id){
   const u = user(id), v = val(t, id);
   const st = v === 'yes' ? '<span class="st yes">أنجز ✅</span>' : v === 'no' ? '<span class="st no">لم يُنجز</span>' : '<span class="st wait">لم يسجّل بعد</span>';
@@ -618,6 +620,7 @@ function renderEditor(first){
     <div class="field"><label>الرمز</label><div class="emojis">${EMOJIS.map(x => `<button class="emo ${E.emoji === x ? 'on' : ''}" data-act="e-set" data-k="emoji" data-v="${x}">${x}</button>`).join('')}</div></div>
     <div class="field"><label>عنوان المهمة</label><input class="inp" data-bind="title" value="${esc(E.title)}" maxlength="80" placeholder="مثال: ثلاث تكبيرات إحرام"></div>
     <div class="field"><label>سؤال التذكير <span class="opt">اختياري</span></label><input class="inp" data-bind="question" value="${esc(E.question)}" maxlength="200" placeholder="هل أدركت تكبيرة الإحرام مع الإمام اليوم؟"></div>
+    <div class="field"><label>رابط <span class="opt">اختياري — محاضرة، مقطع، صفحة…</span></label><input class="inp" data-bind="link" value="${esc(E.link || '')}" maxlength="500" inputmode="url" placeholder="https://youtube.com/…" style="direction:ltr;text-align:left"></div>
     <div class="field"><label>لمن المهمة؟</label>
       <div class="seg"><button class="${E.private ? 'on' : ''}" data-act="e-set" data-k="private" data-v="1">🔒 خاصة بي</button><button class="${!E.private ? 'on' : ''}" data-act="e-set" data-k="private" data-v="0">👥 مشتركة</button></div>
       ${!E.private ? `<div class="chips" style="margin-top:10px">${B.users.map(u => `<button class="chip ${E.assignees.includes(u.id) ? 'on' : ''}" data-act="e-who" data-id="${u.id}">${avatar(u, true)}${u.id === B.me.id ? 'أنا' : esc(u.name)}</button>`).join('')}</div>` : ''}
@@ -653,7 +656,7 @@ function previewHTML(){
   const ok = E.days.length && toMin(E.end) > toMin(E.start);
   return `<div class="pv-wrap"><div class="pv-label">معاينة الإشعار</div><div class="pv">
       <div class="pv-top"><i></i>تواصَوا · الآن</div><b>${esc(E.emoji)} ${esc(E.title || 'عنوان المهمة')}</b><p>${esc(msg)}</p>
-      <div class="pv-acts"><span>✅ نعم</span><span>❌ لا</span></div></div></div>
+      <div class="pv-acts"><span>✅ نعم</span><span>${E.link ? '▶️ افتح الرابط' : '❌ لا'}</span></div></div></div>
     <p class="summary-text">${ok ? `📅 يصل التذكير ${esc(who)} ${daysText(E.days)} من ${fmtTime(E.start)} إلى ${fmtTime(E.end)}${rep}. الضغط على «نعم» أو «لا» من الإشعار نفسه يكفي.` : '⚠️ اختر يوماً واحداً على الأقل واجعل وقت النهاية بعد البداية.'}</p>`;
 }
 function closeEditor(){ E = null; $('#sheet').innerHTML = ''; }

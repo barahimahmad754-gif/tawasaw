@@ -222,7 +222,7 @@ function handle_(token, action, p) {
         push_(to, {
           title: '👋 ' + me.name + ' يذكّرك',
           body: t.emoji + ' ' + (t.question || t.title) + '\n«الدالّ على الخير كفاعله»',
-          priority: 4, taskId: t.id, tag: 'task-' + t.id,
+          priority: 4, taskId: t.id, tag: 'task-' + t.id, link: t.link || '',
         });
         return { sent: true };
       }
@@ -289,7 +289,7 @@ function reminderMsg_(t, u, count, users, answered) {
   if (count > 0) msg += '\n🔁 التذكير رقم ' + (count + 1);
   let pr = t.priority || 3;
   if (t.escalate) pr = Math.min(5, pr + Math.floor(count / 2));
-  return { title: t.emoji + ' ' + t.title, body: msg, priority: pr, taskId: t.id, tag: 'task-' + t.id };
+  return { title: t.emoji + ' ' + t.title, body: msg, priority: pr, taskId: t.id, tag: 'task-' + t.id, link: t.link || '' };
 }
 
 /* ============================================================
@@ -513,6 +513,7 @@ function saveTask_(me, p) {
     owner: owner,
     title: title,
     question: String(p.question || '').trim().slice(0, 200),
+    link: cleanLink_(p.link),
     emoji: Array.from(String(p.emoji || '🔔')).slice(0, 2).join(''),
     private: isPrivate,
     assignees: assignees,
@@ -642,6 +643,13 @@ function cleanName_(s) {
   const n = String(s || '').trim().slice(0, 30);
   if (!n) throw new Error('اكتب الاسم');
   return n;
+}
+function cleanLink_(s) {
+  s = String(s || '').trim();
+  if (!s) return '';
+  if (!/^https?:\/\//i.test(s)) s = 'https://' + s;
+  if (!/^https?:\/\/[^\s<>"']+\.[^\s<>"']+$/i.test(s) || s.length > 500) throw new Error('الرابط غير صحيح');
+  return s;
 }
 function sameName_(a, b) { return String(a).trim().toLowerCase() === String(b).trim().toLowerCase(); }
 function validPin_(pin) { if (!/^\d{4}$/.test(String(pin || ''))) throw new Error('الرمز السري ٤ أرقام'); }
