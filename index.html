@@ -692,9 +692,8 @@ async function start(){
   try {
     if (TOKEN) return applyBoot(await call('boot'));
   } catch(e){
-    try { localStorage.removeItem('tawasaw_token'); } catch(x){}
-    TOKEN = '';
-    return splash(`<div class="brand">تواصَوا</div><p>${esc(e.message)}</p>`);
+    if (/الرابط غير صالح/.test(e.message)) { try { localStorage.removeItem('tawasaw_token'); } catch(x){} TOKEN = ''; }
+    return splash(`<div class="brand">تواصَوا</div><p>${esc(e.message)}</p><p><button class="btn ghost small" style="color:#fff;background:rgba(255,255,255,.15)" onclick="location.reload()">إعادة المحاولة</button></p>`);
   }
   let st;
   try { st = await call('status'); } catch(e){ return splash(`<div class="brand">تواصَوا</div><p>${esc(e.message)}</p>`); }
