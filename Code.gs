@@ -11,7 +11,7 @@ const CONFIG = {
   TZ: 'Asia/Riyadh',
   APP_NAME: 'تواصَوا',
   NTFY_SERVER: 'https://ntfy.sh',
-  PAGE_URL: '',         // رابط الواجهة على GitHub Pages (مثل https://name.github.io/tawasaw/) — اتركه فارغاً لاستخدام رابط Google
+  PAGE_URL: 'https://barahimahmad754-gif.github.io/tawasaw/',       // رابط الواجهة على GitHub Pages (مثل https://name.github.io/tawasaw/) — اتركه فارغاً لاستخدام رابط Google
   TICK_MINUTES: 5,      // كل كم دقيقة يفحص الخادم المهام (1، 5، 10، 15، 30)
   HISTORY_DAYS: 60,     // كم يوماً من السجل يُرسل للواجهة
 };
