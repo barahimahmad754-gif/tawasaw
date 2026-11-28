@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>تواصَوا</title>
+<meta name="theme-color" content="#0e5a52">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="تواصَوا">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Amiri:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f3efe6; --card:#fffdf8; --ink:#1b2a26; --muted:#6c7b76; --line:#e5dfd2; --soft:#efe9dc;
+  --brand:#0e5a52; --brand-2:#14857a; --gold:#c9973f; --gold-soft:#f6ead2;
+  --yes:#15803d; --yes-bg:#e5f4ea; --no:#b42340; --no-bg:#fbe8ec; --wait:#a16207;
+  --shadow:0 1px 2px rgba(20,40,35,.05),0 10px 30px -12px rgba(20,40,35,.18);
+  --r:20px;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0c1412; --card:#15201d; --ink:#e7eee9; --muted:#91a29c; --line:#233330; --soft:#1b2926;
+  --brand:#0f4f48; --brand-2:#2bb3a3; --gold:#e2b35f; --gold-soft:#3a3020;
+  --yes:#4ade80; --yes-bg:#123222; --no:#fb7185; --no-bg:#3b1820; --wait:#facc15; --shadow:none;
+}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans Arabic",system-ui,sans-serif;font-size:16px;line-height:1.55}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+.app{max-width:560px;margin:0 auto;min-height:100vh;padding-bottom:110px}
+
+/* ===== header ===== */
+.hero{position:relative;color:#fff;padding:26px 22px 74px;border-radius:0 0 34px 34px;overflow:hidden;
+  background:linear-gradient(160deg,#0e5a52 0%,#0a3f3a 70%,#082f2b 100%)}
+.hero::before{content:"";position:absolute;inset:0;opacity:.9;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56'%3E%3Cg fill='none' stroke='%23ffffff' stroke-opacity='.07' stroke-width='1.2'%3E%3Crect x='16' y='16' width='24' height='24'/%3E%3Crect x='16' y='16' width='24' height='24' transform='rotate(45 28 28)'/%3E%3Ccircle cx='28' cy='28' r='5'/%3E%3C/g%3E%3C/svg%3E")}
+.hero>*{position:relative}
+.hero-top{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.brand{font-family:Amiri,serif;font-size:26px;letter-spacing:.5px;color:#f3d38b}
+.hello{font-size:22px;font-weight:700;margin:14px 0 2px}
+.dates{opacity:.78;font-size:14px}
+.avatar{width:40px;height:40px;border-radius:14px;display:grid;place-items:center;font-weight:700;color:#fff;flex:none;
+  box-shadow:inset 0 0 0 2px rgba(255,255,255,.25)}
+.avatar.sm{width:28px;height:28px;border-radius:10px;font-size:13px}
+.summary-card{margin:-54px 16px 0;position:relative;background:var(--card);border-radius:24px;box-shadow:var(--shadow);
+  padding:18px;display:flex;align-items:center;gap:18px}
+.ring{width:84px;height:84px;flex:none;position:relative}
+.ring svg{transform:rotate(-90deg)}
+.ring b{position:absolute;inset:0;display:grid;place-items:center;font-size:20px}
+.summary-card h3{margin:0 0 2px;font-size:17px}
+.summary-card p{margin:0;color:var(--muted);font-size:14px}
+.paused-banner{margin:12px 16px 0;padding:10px 14px;border-radius:14px;background:var(--gold-soft);color:var(--ink);font-size:14px;display:flex;gap:8px;align-items:center}
+
+/* ===== sections ===== */
+.section{padding:22px 16px 0}
+.section-title{display:flex;align-items:center;justify-content:space-between;margin:0 4px 12px}
+.section-title h2{font-size:17px;margin:0}
+.section-title small{color:var(--muted)}
+.card{background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);padding:16px;margin-bottom:12px;border:1px solid var(--line)}
+@media (prefers-color-scheme:dark){.card{border-color:var(--line)}}
+
+/* ===== task card ===== */
+.task{position:relative;overflow:hidden;transition:transform .2s}
+.task.done{background:linear-gradient(0deg,var(--yes-bg),var(--card) 70%)}
+.task-head{display:flex;gap:12px;align-items:flex-start}
+.emo-badge{width:48px;height:48px;border-radius:16px;background:var(--soft);display:grid;place-items:center;font-size:26px;flex:none}
+.task-title{font-weight:700;font-size:16.5px;margin:2px 0 0}
+.task-q{color:var(--muted);font-size:14px;margin:2px 0 0}
+.meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.pill{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;padding:3px 9px;border-radius:999px;background:var(--soft);color:var(--muted);white-space:nowrap}
+.pill.fire{background:var(--gold-soft);color:var(--ink)}
+.pill.shared{background:#e0efff;color:#1d4ed8}
+@media (prefers-color-scheme:dark){.pill.shared{background:#16263f;color:#93c5fd}}
+.answer{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.btn-ans{padding:13px;border-radius:16px;font-weight:700;font-size:16px;border:2px solid var(--line);background:var(--card);transition:all .15s}
+.btn-ans:active{transform:scale(.97)}
+.btn-ans.yes:hover,.btn-ans.yes.on{border-color:var(--yes);color:var(--yes)}
+.btn-ans.no:hover,.btn-ans.no.on{border-color:var(--no);color:var(--no)}
+.btn-ans.yes.on{background:var(--yes-bg)}
+.btn-ans.no.on{background:var(--no-bg)}
+.status-line{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;font-size:13.5px;color:var(--muted)}
+.link{color:var(--brand-2);font-weight:600;font-size:13.5px;padding:4px 0}
+.partners{display:flex;flex-direction:column;gap:8px;margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
+.partner{display:flex;align-items:center;gap:10px;font-size:14px}
+.partner .st{margin-inline-start:auto;font-size:13px;font-weight:600}
+.st.yes{color:var(--yes)} .st.no{color:var(--no)} .st.wait{color:var(--wait)}
+.nudge{font-size:12.5px;padding:5px 10px;border-radius:999px;background:var(--gold-soft);font-weight:600}
+
+/* ===== list ===== */
+.row{display:flex;align-items:center;gap:12px}
+.row .grow{flex:1;min-width:0}
+.row .t{font-weight:600}
+.row .s{color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.task.off{opacity:.55}
+.icon-btn{width:36px;height:36px;border-radius:12px;display:grid;place-items:center;background:var(--soft);font-size:16px;flex:none}
+.presets{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 10px;margin:0 -16px;padding-inline:16px;scrollbar-width:none}
+.presets::-webkit-scrollbar{display:none}
+.preset{flex:none;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 12px;text-align:start;min-width:132px;box-shadow:var(--shadow)}
+.preset b{display:block;font-size:22px}
+.preset span{font-size:13px;font-weight:600}
+
+/* ===== switch ===== */
+.switch{position:relative;width:46px;height:28px;flex:none}
+.switch input{opacity:0;position:absolute;inset:0;margin:0;cursor:pointer;z-index:1}
+.switch i{position:absolute;inset:0;background:var(--line);border-radius:99px;transition:.2s}
+.switch i::after{content:"";position:absolute;top:3px;inset-inline-start:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.switch input:checked+i{background:var(--brand-2)}
+.switch input:checked+i::after{inset-inline-start:21px}
+.switch-row{display:flex;align-items:center;gap:12px;padding:10px 0}
+.switch-row>span:first-child{flex:1}
+.switch-row small{display:block;color:var(--muted);font-size:12.5px}
+
+/* ===== stats ===== */
+.stat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.stat{background:var(--soft);border-radius:14px;padding:10px;text-align:center}
+.stat b{display:block;font-size:20px}
+.stat small{color:var(--muted);font-size:12px}
+.heat{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:10px}
+.heat i{aspect-ratio:1;border-radius:5px;background:var(--soft);display:block}
+.heat i.y{background:var(--yes)} .heat i.n{background:var(--no);opacity:.55} .heat i.m{background:var(--line)}
+.heat i.x{background:transparent;outline:1px dashed var(--line);outline-offset:-1px}
+.heat i.today{box-shadow:0 0 0 2px var(--gold)}
+.heat-label{display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);margin-top:6px}
+.who{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;margin-top:14px}
+.legend{display:flex;gap:12px;font-size:12px;color:var(--muted);flex-wrap:wrap;margin:0 4px 12px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:3px;vertical-align:-1px;margin-inline-end:4px}
+
+/* ===== forms ===== */
+.field{margin-bottom:16px}
+.field>label{display:block;font-weight:600;font-size:14px;margin-bottom:7px}
+.opt{font-weight:400;color:var(--muted);font-size:12px}
+.inp{width:100%;padding:12px 14px;border-radius:14px;border:1.5px solid var(--line);background:var(--card);outline:none;transition:border .15s}
+.inp:focus{border-color:var(--brand-2)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.seg{display:flex;background:var(--soft);padding:4px;border-radius:14px;gap:4px}
+.seg button{flex:1;padding:9px 6px;border-radius:11px;font-size:14px;font-weight:600;color:var(--muted)}
+.seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.08)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{padding:8px 13px;border-radius:999px;border:1.5px solid var(--line);font-size:14px;font-weight:500;display:inline-flex;align-items:center;gap:6px}
+.chip.on{border-color:var(--brand-2);background:color-mix(in srgb,var(--brand-2) 12%,transparent);color:var(--brand-2);font-weight:700}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+.day{aspect-ratio:1;border-radius:14px;border:1.5px solid var(--line);font-weight:700;font-size:14px}
+.day.on{background:var(--brand-2);border-color:var(--brand-2);color:#fff}
+.quick{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.quick button{font-size:12.5px;color:var(--brand-2);font-weight:600;padding:4px 8px;border-radius:8px;background:var(--soft)}
+.emojis{display:grid;grid-template-columns:repeat(8,1fr);gap:6px}
+.emo{aspect-ratio:1;border-radius:12px;font-size:21px;background:var(--soft);border:2px solid transparent}
+.emo.on{border-color:var(--brand-2);background:var(--card)}
+.hint{color:var(--muted);font-size:12.5px;margin:7px 2px 0}
+.btn{padding:14px 18px;border-radius:16px;font-weight:700;font-size:16px;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.btn.primary{background:var(--brand-2);color:#fff;width:100%}
+.btn.primary:disabled{opacity:.6}
+.btn.ghost{background:var(--soft)}
+.btn.danger{color:var(--no)}
+.btn.small{padding:9px 14px;font-size:14px;border-radius:12px}
+.copy{display:flex;gap:8px}
+.copy .inp{direction:ltr;text-align:left;font-size:13px;font-family:ui-monospace,monospace}
+.steps{counter-reset:s;list-style:none;padding:0;margin:0}
+.steps li{counter-increment:s;position:relative;padding-inline-start:38px;margin-bottom:14px;font-size:14.5px}
+.steps li::before{content:counter(s);position:absolute;inset-inline-start:0;top:0;width:26px;height:26px;border-radius:9px;background:var(--gold-soft);display:grid;place-items:center;font-weight:700;font-size:13px}
+.stores{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.stores a{font-size:13px;padding:7px 12px;border-radius:10px;background:var(--soft);color:var(--ink);text-decoration:none;font-weight:600}
+
+/* ===== bottom sheet ===== */
+.sheet-wrap{position:fixed;inset:0;z-index:50;display:flex;align-items:flex-end;justify-content:center}
+.sheet-bg{position:absolute;inset:0;background:rgba(5,15,13,.5);backdrop-filter:blur(2px);animation:fade .2s}
+.sheet{position:relative;background:var(--bg);width:100%;max-width:560px;max-height:92vh;overflow-y:auto;border-radius:28px 28px 0 0;padding:10px 18px 28px;animation:up .28s cubic-bezier(.2,.9,.3,1)}
+.sheet-grip{width:44px;height:5px;border-radius:9px;background:var(--line);margin:0 auto 10px}
+.sheet-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+.sheet-head h2{margin:0;font-size:19px}
+.sheet-actions{display:flex;gap:10px;position:sticky;bottom:-28px;background:var(--bg);padding:12px 0 6px}
+@keyframes up{from{transform:translateY(100%)}to{transform:none}}
+@keyframes fade{from{opacity:0}}
+
+/* notification preview */
+.pv-wrap{background:linear-gradient(135deg,#1e3a36,#0b201d);border-radius:20px;padding:16px;margin:6px 0 8px}
+.pv-label{color:#cfe3de;font-size:12px;margin-bottom:8px;opacity:.8}
+.pv{background:rgba(255,255,255,.94);color:#111;border-radius:16px;padding:12px 14px;box-shadow:0 8px 20px rgba(0,0,0,.25)}
+.pv-top{display:flex;gap:6px;align-items:center;font-size:11.5px;color:#666;margin-bottom:4px}
+.pv-top i{width:16px;height:16px;border-radius:5px;background:#317f6f;display:inline-block}
+.pv b{display:block;font-size:14.5px}
+.pv p{margin:2px 0 0;font-size:13.5px;white-space:pre-line;color:#333}
+.pv-acts{display:flex;gap:16px;margin-top:10px;font-size:13px;font-weight:700;color:#317f6f}
+.summary-text{font-size:13.5px;color:var(--muted);background:var(--soft);border-radius:14px;padding:10px 12px;margin:0 0 16px}
+
+/* ===== nav ===== */
+.nav{position:fixed;bottom:0;left:0;right:0;z-index:20;display:flex;justify-content:center;padding:10px 12px calc(10px + env(safe-area-inset-bottom));pointer-events:none}
+.nav-in{pointer-events:auto;display:flex;gap:4px;background:color-mix(in srgb,var(--card) 88%,transparent);backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:24px;padding:6px;box-shadow:0 10px 30px -10px rgba(0,0,0,.3)}
+.nav button{display:flex;flex-direction:column;align-items:center;gap:1px;padding:7px 14px;border-radius:18px;font-size:11.5px;font-weight:600;color:var(--muted);min-width:64px}
+.nav button span{font-size:19px;filter:grayscale(1);opacity:.7}
+.nav button.on{background:var(--soft);color:var(--ink)}
+.nav button.on span{filter:none;opacity:1}
+.fab{position:fixed;z-index:21;bottom:calc(92px + env(safe-area-inset-bottom));left:max(18px,calc(50% - 262px));width:58px;height:58px;border-radius:20px;background:var(--gold);color:#1b1404;font-size:30px;box-shadow:0 10px 24px -6px rgba(201,151,63,.7);display:grid;place-items:center}
+
+/* ===== misc ===== */
+.toast{position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:90;background:#10211e;color:#fff;padding:11px 18px;border-radius:14px;font-size:14.5px;box-shadow:0 10px 30px rgba(0,0,0,.3);animation:drop .25s;max-width:90vw;text-align:center}
+.toast.err{background:#7f1d2d}
+@keyframes drop{from{transform:translate(-50%,-20px);opacity:0}}
+.empty{text-align:center;padding:30px 16px;color:var(--muted)}
+.empty b{display:block;font-size:44px;margin-bottom:6px}
+.splash{min-height:100vh;display:grid;place-items:center;text-align:center;padding:24px;background:linear-gradient(160deg,#0e5a52,#082f2b);color:#fff}
+.splash .brand{font-size:44px}
+.splash p{opacity:.8}
+.splash .card{color:var(--ink);text-align:start;max-width:380px;margin:20px auto 0}
+.ayah{font-family:Amiri,serif;font-size:19px;color:#f3d38b;opacity:.95}
+.loader{width:34px;height:34px;border-radius:50%;border:3px solid rgba(255,255,255,.2);border-top-color:#f3d38b;animation:spin 1s linear infinite;margin:20px auto}
+@keyframes spin{to{transform:rotate(360deg)}}
+.confetti{position:fixed;inset:0;pointer-events:none;z-index:80;overflow:hidden}
+.confetti span{position:absolute;top:-40px;font-size:24px;animation:fall 2.6s ease-in forwards}
+@keyframes fall{to{transform:translateY(110vh) rotate(540deg);opacity:.3}}
+.footer{text-align:center;color:var(--muted);font-family:Amiri,serif;font-size:17px;padding:26px 16px 0}
+.member{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.member:last-child{border:0}
+.colors{display:flex;gap:8px}
+.colors button{width:30px;height:30px;border-radius:10px;border:3px solid transparent}
+.colors button.on{border-color:var(--ink)}
+.ltr{direction:ltr;unicode-bidi:isolate}
+</style>
+</head>
+<body>
+<div id="root"><div class="splash"><div><div class="brand">تواصَوا</div><div class="loader"></div></div></div></div>
+<div id="sheet"></div>
+
+<script>
+/* ===================== ثوابت ===================== */
+const DAY_FULL = ['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
+const DAY_SHORT = ['ح','ن','ث','ر','خ','ج','س'];
+const INTERVALS = [[0,'مرة واحدة'],[15,'كل ربع ساعة'],[30,'كل نصف ساعة'],[60,'كل ساعة'],[120,'كل ساعتين'],[180,'كل ٣ ساعات'],[240,'كل ٤ ساعات']];
+const PRIOS = [[2,'هادئ'],[3,'عادي'],[4,'مهم'],[5,'عاجل']];
+const EMOJIS = ['🕌','📿','📖','🤲','🌅','🌙','☀️','⭐','🍽️','💧','🏃','📚','💪','❤️','🔔','✅'];
+const COLORS = ['#0f766e','#b45309','#7c3aed','#be123c','#1d4ed8','#4d7c0f'];
+const ALL = [0,1,2,3,4,5,6];
+const PRESETS = [
+  {emoji:'🕌',title:'ثلاث تكبيرات إحرام',question:'هل أدركت تكبيرة الإحرام مع الإمام في ثلاث صلوات اليوم؟',start:'05:00',end:'22:30',interval:60},
+  {emoji:'🌅',title:'أذكار الصباح',question:'هل قرأت أذكار الصباح؟',start:'05:30',end:'10:00',interval:60},
+  {emoji:'🌙',title:'أذكار المساء',question:'هل قرأت أذكار المساء؟',start:'15:30',end:'20:00',interval:60},
+  {emoji:'📖',title:'الورد اليومي',question:'هل قرأت وردك من القرآن اليوم؟',start:'06:00',end:'22:00',interval:120},
+  {emoji:'☀️',title:'صلاة الضحى',question:'هل صلّيت الضحى؟',start:'07:00',end:'11:30',interval:60},
+  {emoji:'🤲',title:'صلاة الوتر',question:'هل أوترت الليلة؟',start:'20:30',end:'23:30',interval:60},
+  {emoji:'📿',title:'السنن الرواتب',question:'هل حافظت على السنن الرواتب اليوم؟',start:'12:00',end:'22:00',interval:120},
+  {emoji:'🍽️',title:'صيام الإثنين والخميس',question:'هل أنت صائم اليوم؟',start:'05:00',end:'11:00',interval:120,days:[1,4]},
+];
+
+/* ===================== حالة ===================== */
+let TOKEN = '', B = null, VIEW = 'today', BOOT_AT = 0, R = {}, E = null, BUSY = false;
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ar = n => Number(n).toLocaleString('ar-EG');
+
+/* رابط Google Apps Script (/exec) — تستخدمه الواجهة عند فتحها من GitHub Pages */
+const API_URL = '';
+const IN_GAS = !!(window.google && google.script && google.script.run);
+
+function call(action, payload){
+  if (!IN_GAS) {
+    if (!API_URL) return Promise.reject(new Error('لم يُربط التطبيق بالخادم بعد (API_URL فارغ)'));
+    return fetch(API_URL, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({token:TOKEN, action, payload: payload || {}})})
+      .then(r => r.text(), () => { throw new Error('تعذّر الاتصال — تأكد من الإنترنت'); })
+      .then(txt => { let r; try { r = JSON.parse(txt); } catch(e){ throw new Error('رد غير متوقع من الخادم'); } if (!r.ok) throw new Error(r.error); return r.data; });
+  }
+  return new Promise((resolve, reject) => {
+    google.script.run
+      .withSuccessHandler(txt => { let r; try { r = JSON.parse(txt); } catch(e){ return reject(new Error('رد غير متوقع')); } r.ok ? resolve(r.data) : reject(new Error(r.error)); })
+      .withFailureHandler(err => reject(new Error((err && err.message) || 'تعذّر الاتصال')))
+      .api(TOKEN, action, payload || {});
+  });
+}
+function getToken(){
+  return new Promise(res => {
+    let saved = ''; try { saved = localStorage.getItem('tawasaw_token') || ''; } catch(e){}
+    if (IN_GAS && google.script.url) google.script.url.getLocation(l => res(((l && l.parameter) || {}).u || saved));
+    else res(new URLSearchParams(location.search).get('u') || saved);
+  });
+}
+function toast(msg, err){
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const t = document.createElement('div'); t.className = 'toast' + (err ? ' err' : ''); t.textContent = msg;
+  document.body.appendChild(t); setTimeout(() => t.remove(), 3200);
+}
+
+/* ===================== تواريخ ===================== */
+const pad = n => String(n).padStart(2,'0');
+function addDays(d, n){ const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0,10); }
+function dowOf(d){ return new Date(d + 'T12:00:00Z').getUTCDay(); }
+function dateOfTs(ts){ try { return new Date(ts).toLocaleDateString('en-CA', {timeZone: B.tz}); } catch(e){ return new Date(ts).toISOString().slice(0,10); } }
+function toMin(s){ const [h,m] = String(s||'0:0').split(':').map(Number); return h*60 + (m||0); }
+function fmtTime(s){ if(!s) return ''; let [h,m] = s.split(':').map(Number); const ap = h < 12 ? 'ص' : 'م'; h = h % 12 || 12; return '⁦' + ar(h) + ':' + ar(pad(m)).padStart(2,'٠') + '⁩ ' + ap; }
+function nowMins(){ return B.mins + Math.floor((Date.now() - BOOT_AT) / 60000); }
+function fmtDur(min){ min = Math.max(1, Math.round(min)); if (min < 60) return ar(min) + ' دقيقة'; const h = Math.floor(min/60), m = min % 60; return ar(h) + ' س' + (m ? ' و' + ar(m) + ' د' : ''); }
+function daysText(days){
+  const s = [...days].sort().join(',');
+  if (s === '0,1,2,3,4,5,6') return 'كل يوم';
+  if (s === '0,1,2,3,4') return 'من الأحد إلى الخميس';
+  if (s === '5,6') return 'الجمعة والسبت';
+  return days.map(d => DAY_FULL[d]).join('، ');
+}
+function intervalText(i){ return (INTERVALS.find(x => x[0] === i) || [0,''])[1]; }
+
+/* ===================== بيانات ===================== */
+function applyBoot(data){
+  B = data; BOOT_AT = Date.now(); R = {};
+  B.responses.forEach(([d,t,u,v]) => R[d+'|'+t+'|'+u] = v);
+  try { localStorage.setItem('tawasaw_token', TOKEN); } catch(e){}
+  render();
+}
+const user = id => B.users.find(u => u.id === id) || {id, name:'عضو محذوف', color:'#888'};
+const val = (t, uid, d) => R[(d || B.today) + '|' + t.id + '|' + uid] || '';
+const isToday = t => t.active !== false && t.days.includes(B.dow);
+const canEdit = t => t.owner === B.me.id || (B.me.admin && !t.private);
+function avatar(u, sm){ return `<div class="avatar${sm?' sm':''}" style="background:${esc(u.color||'#0f766e')}">${esc(Array.from(u.name||'?')[0])}</div>`; }
+
+function streak(t, uid){
+  const created = dateOfTs(t.created || 0);
+  let d = B.today, s = 0;
+  if (val(t, uid, d) !== 'yes') d = addDays(d, -1);
+  for (let i = 0; i < 400 && d >= created; i++, d = addDays(d, -1)){
+    if (!t.days.includes(dowOf(d))) continue;
+    if (val(t, uid, d) === 'yes') s++; else break;
+  }
+  return s;
+}
+function statsFor(t, uid, span){
+  const created = dateOfTs(t.created || 0);
+  let sched = 0, yes = 0, best = 0, run = 0;
+  for (let i = span - 1; i >= 0; i--){
+    const d = addDays(B.today, -i);
+    if (d < created || !t.days.includes(dowOf(d))) continue;
+    const v = val(t, uid, d);
+    if (d === B.today && !v) continue;
+    sched++;
+    if (v === 'yes'){ yes++; run++; best = Math.max(best, run); } else run = 0;
+  }
+  return { rate: sched ? Math.round(yes * 100 / sched) : null, best, yes, sched, streak: streak(t, uid) };
+}
+
+/* ===================== عرض ===================== */
+function render(){
+  if (!B) return;
+  const mine = B.tasks.filter(t => isToday(t) && t.assignees.includes(B.me.id));
+  const done = mine.filter(t => val(t, B.me.id) === 'yes').length;
+  const answered = mine.filter(t => val(t, B.me.id)).length;
+  const pct = mine.length ? done / mine.length : 0;
+  const C = 2 * Math.PI * 34;
+  const hour = Math.floor(nowMins() / 60);
+  const greet = hour < 12 ? 'صباح الخير' : 'مساء الخير';
+  let greg = '', hijri = '';
+  try {
+    greg = new Intl.DateTimeFormat('ar-SA-u-ca-gregory', {weekday:'long', day:'numeric', month:'long', timeZone:B.tz}).format(new Date());
+    hijri = new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura', {day:'numeric', month:'long', year:'numeric', timeZone:B.tz}).format(new Date());
+  } catch(e){}
+  const headline = !mine.length ? 'لا مهام لك اليوم' : done === mine.length ? 'أتممت مهام اليوم 🎉' : answered === mine.length ? 'سجّلت كل مهامك' : `بقي ${ar(mine.length - answered)} من ${ar(mine.length)}`;
+  const sub = !mine.length ? 'أضف مهمة لتبدأ رحلة التواصي' : done === mine.length ? 'تقبّل الله منك، واصل غداً بإذن الله' : 'كل تسجيل يوقف تذكيراته فوراً';
+
+  $('#root').innerHTML = `<div class="app">
+    <header class="hero">
+      <div class="hero-top"><div class="brand">${esc(B.appName)}</div>${avatar(B.me)}</div>
+      <div class="hello">${greet}، ${esc(B.me.name)}</div>
+      <div class="dates">${esc(greg)}${hijri ? ' · ' + esc(hijri) : ''}</div>
+    </header>
+    <div class="summary-card">
+      <div class="ring"><svg width="84" height="84"><circle cx="42" cy="42" r="34" fill="none" stroke="var(--soft)" stroke-width="9"/>
+        <circle cx="42" cy="42" r="34" fill="none" stroke="var(--gold)" stroke-width="9" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct)}" style="transition:stroke-dashoffset .6s"/></svg>
+        <b>${ar(done)}/${ar(mine.length)}</b></div>
+      <div><h3>${headline}</h3><p>${sub}</p></div>
+    </div>
+    ${B.me.paused ? `<div class="paused-banner">⏸️ إشعاراتك موقوفة مؤقتاً — <button class="link" data-act="nav" data-v="settings">تفعيل</button></div>` : ''}
+    ${VIEW === 'today' ? viewToday(mine) : VIEW === 'tasks' ? viewTasks() : VIEW === 'stats' ? viewStats() : viewSettings()}
+    <div class="footer">وَتَوَاصَوْا بِالْحَقِّ وَتَوَاصَوْا بِالصَّبْرِ</div>
+  </div>
+  ${VIEW === 'tasks' || VIEW === 'today' ? `<button class="fab" data-act="newTask" aria-label="مهمة جديدة">+</button>` : ''}
+  <nav class="nav"><div class="nav-in">
+    ${[['today','🏠','اليوم'],['tasks','📋','المهام'],['stats','📈','الإنجاز'],['settings','⚙️','الإعدادات']].map(([v,i,l]) =>
+      `<button class="${VIEW===v?'on':''}" data-act="nav" data-v="${v}"><span>${i}</span>${l}</button>`).join('')}
+  </div></nav>`;
+}
+
+function taskCard(t){
+  const me = B.me.id, v = val(t, me), st = streak(t, me), mins = nowMins();
+  const s = toMin(t.start), e = toMin(t.end);
+  let status;
+  if (v) status = `<span>${v === 'yes' ? 'سجّلت إنجازك ✨' : 'سجّلت: لم أُنجز'}</span><button class="link" data-act="ans" data-id="${t.id}" data-v="">تراجع</button>`;
+  else if (B.me.paused) status = '<span>⏸️ الإشعارات موقوفة</span>';
+  else if (mins < s) status = `<span>🔔 يبدأ التذكير ${fmtTime(t.start)}</span>`;
+  else if (mins > e) status = `<span>انتهى وقت التذكير — ما زال بإمكانك التسجيل</span>`;
+  else {
+    const n = B.notif[t.id + '|' + me];
+    let next = '';
+    if (t.interval === 0 && n && n.c) next = 'أُرسل التذكير';
+    else if (t.maxPerDay && n && n.c >= t.maxPerDay) next = 'اكتمل عدد التذكيرات';
+    else if (n && n.l) { const left = (n.l + t.interval * 60000 - Date.now()) / 60000; next = left > 1 ? 'التذكير القادم بعد ' + fmtDur(left) : 'التذكير القادم خلال دقائق'; }
+    else next = 'سيصلك التذكير خلال دقائق';
+    status = `<span>🔔 ${next}${n && n.c ? ' · أُرسل ' + ar(n.c) : ''}</span>`;
+  }
+  const others = t.assignees.filter(id => id !== me);
+  return `<div class="card task ${v === 'yes' ? 'done' : ''}">
+    <div class="task-head">
+      <div class="emo-badge">${esc(t.emoji)}</div>
+      <div style="flex:1;min-width:0">
+        <div class="task-title">${esc(t.title)}</div>
+        ${t.question ? `<div class="task-q">${esc(t.question)}</div>` : ''}
+      </div>
+    </div>
+    <div class="meta">
+      ${st ? `<span class="pill fire">🔥 ${ar(st)} ${st === 1 ? 'يوم' : 'أيام'} متتالية</span>` : ''}
+      <span class="pill">⏰ ${fmtTime(t.start)} – ${fmtTime(t.end)}</span>
+      <span class="pill">🔁 ${intervalText(t.interval)}</span>
+      ${t.private ? '<span class="pill">🔒 خاصة</span>' : others.length ? '<span class="pill shared">👥 مشتركة</span>' : ''}
+    </div>
+    <div class="answer">
+      <button class="btn-ans yes ${v==='yes'?'on':''}" data-act="ans" data-id="${t.id}" data-v="yes">✅ نعم</button>
+      <button class="btn-ans no ${v==='no'?'on':''}" data-act="ans" data-id="${t.id}" data-v="no">لا</button>
+    </div>
+    <div class="status-line">${status}</div>
+    ${others.length ? `<div class="partners">${others.map(id => partnerRow(t, id)).join('')}</div>` : ''}
+  </div>`;
+}
+function partnerRow(t, id){
+  const u = user(id), v = val(t, id);
+  const st = v === 'yes' ? '<span class="st yes">أنجز ✅</span>' : v === 'no' ? '<span class="st no">لم يُنجز</span>' : '<span class="st wait">لم يسجّل بعد</span>';
+  const s = streak(t, id);
+  return `<div class="partner">${avatar(u, true)}<span>${esc(u.name)}${s ? ` <small style="color:var(--muted)">🔥${ar(s)}</small>` : ''}</span>
+    ${!v ? `<button class="nudge" data-act="nudge" data-id="${t.id}" data-u="${id}">👋 نبّهه</button>` : ''}${st}</div>`;
+}
+
+function viewToday(mine){
+  const watching = B.tasks.filter(t => isToday(t) && !t.assignees.includes(B.me.id));
+  const pending = mine.filter(t => !val(t, B.me.id)), done = mine.filter(t => val(t, B.me.id));
+  if (!B.tasks.length) return `<div class="section"><div class="card empty"><b>🌱</b>
+      <div style="font-weight:700;color:var(--ink);margin-bottom:4px">ابدأ أول مهمة</div>اختر من الاقتراحات أو اصنع مهمتك الخاصة</div>
+      ${presetsHTML()}</div>`;
+  return `<div class="section">
+    ${!mine.length ? `<div class="card empty"><b>🌤️</b>لا توجد مهام مجدولة لك اليوم</div>` : ''}
+    ${pending.length ? `<div class="section-title"><h2>بانتظار إجابتك</h2><small>${ar(pending.length)}</small></div>${pending.map(taskCard).join('')}` : ''}
+    ${done.length ? `<div class="section-title" style="margin-top:18px"><h2>سُجّلت اليوم</h2><small>${ar(done.length)}</small></div>${done.map(taskCard).join('')}` : ''}
+    ${watching.length ? `<div class="section-title" style="margin-top:18px"><h2>مهام أتابعها</h2><small>كلّفت بها غيرك</small></div>
+      ${watching.map(t => `<div class="card"><div class="row"><div class="emo-badge">${esc(t.emoji)}</div><div class="grow"><div class="t">${esc(t.title)}</div></div></div>
+        <div class="partners">${t.assignees.map(id => partnerRow(t, id)).join('')}</div></div>`).join('')}` : ''}
+  </div>`;
+}
+
+function presetsHTML(){
+  return `<div class="section-title" style="margin-top:8px"><h2>اقتراحات سريعة</h2></div>
+    <div class="presets">${PRESETS.map((p, i) => `<button class="preset" data-act="preset" data-i="${i}"><b>${p.emoji}</b><span>${esc(p.title)}</span></button>`).join('')}</div>`;
+}
+
+function viewTasks(){
+  const list = [...B.tasks].sort((a, b) => (b.active !== false) - (a.active !== false) || toMin(a.start) - toMin(b.start));
+  return `<div class="section">${presetsHTML()}
+    <div class="section-title" style="margin-top:10px"><h2>كل المهام</h2><small>${ar(list.length)}</small></div>
+    ${!list.length ? '<div class="card empty"><b>📋</b>لا مهام بعد — اضغط + لإضافة مهمة</div>' : ''}
+    ${list.map(t => {
+      const who = t.private ? '🔒 خاصة بك' : t.assignees.map(id => id === B.me.id ? 'أنت' : user(id).name).join(' و');
+      const edit = canEdit(t);
+      return `<div class="card task ${t.active === false ? 'off' : ''}">
+        <div class="row">
+          <div class="emo-badge">${esc(t.emoji)}</div>
+          <div class="grow" ${edit ? `data-act="editTask" data-id="${t.id}" style="cursor:pointer"` : ''}>
+            <div class="t">${esc(t.title)}</div>
+            <div class="s">${esc(who)} · ${daysText(t.days)}</div>
+            <div class="s">${fmtTime(t.start)} – ${fmtTime(t.end)} · ${intervalText(t.interval)}</div>
+          </div>
+          ${edit ? `<label class="switch" title="تفعيل"><input type="checkbox" data-act="toggleTask" data-id="${t.id}" ${t.active !== false ? 'checked' : ''}><i></i></label>` : ''}
+        </div>
+        ${!edit ? `<p class="hint">أنشأها ${esc(user(t.owner).name)}</p>` : ''}
+      </div>`;
+    }).join('')}
+  </div>`;
+}
+
+function heatHTML(t, uid){
+  const created = dateOfTs(t.created || 0);
+  const end = B.today, startD = addDays(end, -34);
+  let cells = '';
+  for (let i = 0; i < 35; i++){
+    const d = addDays(startD, i), v = val(t, uid, d);
+    let c = 'x';
+    if (d >= created && t.days.includes(dowOf(d))) c = v === 'yes' ? 'y' : v === 'no' ? 'n' : (d === end ? '' : 'm');
+    else if (v) c = v === 'yes' ? 'y' : 'n';
+    cells += `<i class="${c}${d === end ? ' today' : ''}" title="${d}"></i>`;
+  }
+  return `<div class="heat">${cells}</div>`;
+}
+function viewStats(){
+  const tasks = B.tasks.filter(t => t.active !== false);
+  if (!tasks.length) return '<div class="section"><div class="card empty"><b>📈</b>لا توجد مهام نشطة لعرض الإنجاز</div></div>';
+  return `<div class="section">
+    <div class="section-title"><h2>إنجاز آخر ٣٠ يوماً</h2></div>
+    <div class="legend"><span><i style="background:var(--yes)"></i>أنجز</span><span><i style="background:var(--no);opacity:.55"></i>لم يُنجز</span><span><i style="background:var(--line)"></i>لم يُسجَّل</span><span><i style="outline:1px dashed var(--line)"></i>ليس من أيامها</span></div>
+    ${tasks.map(t => `<div class="card">
+      <div class="row"><div class="emo-badge">${esc(t.emoji)}</div><div class="grow"><div class="t">${esc(t.title)}</div><div class="s">${daysText(t.days)}</div></div></div>
+      ${t.assignees.map(uid => { const s = statsFor(t, uid, 30), u = user(uid); return `
+        <div class="who">${avatar(u, true)}${uid === B.me.id ? 'أنت' : esc(u.name)}</div>
+        <div class="stat-grid">
+          <div class="stat"><b>${s.rate == null ? '—' : ar(s.rate) + '٪'}</b><small>نسبة الإنجاز</small></div>
+          <div class="stat"><b>🔥 ${ar(s.streak)}</b><small>السلسلة الحالية</small></div>
+          <div class="stat"><b>🏆 ${ar(s.best)}</b><small>أطول سلسلة</small></div>
+        </div>
+        ${heatHTML(t, uid)}
+        <div class="heat-label"><span>قبل ٥ أسابيع</span><span>اليوم</span></div>`; }).join('')}
+    </div>`).join('')}
+  </div>`;
+}
+
+function copyBox(value, id){
+  return `<div class="copy"><input class="inp" id="${id}" readonly value="${esc(value)}"><button class="btn ghost small" data-act="copy" data-t="${id}">نسخ</button></div>`;
+}
+function viewSettings(){
+  const me = B.me, link = B.appUrl + '?u=' + me.token;
+  return `<div class="section">
+    <div class="section-title"><h2>🔔 الإشعارات على جوالك</h2></div>
+    <div class="card">
+      <ol class="steps">
+        <li>ثبّت تطبيق <b>ntfy</b> المجاني على جوالك
+          <div class="stores"><a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy">Android</a><a href="https://apps.apple.com/app/ntfy/id1625396347">iPhone</a></div></li>
+        <li>افتحه واضغط <b>+</b> ثم الصق اسم قناتك:${copyBox(me.topic, 'topic')}
+          <p class="hint">القناة سرية خاصة بك — لا تشاركها مع أحد.</p></li>
+        <li>جرّب الآن: <div style="margin-top:8px"><button class="btn ghost small" data-act="test">📨 أرسل إشعاراً تجريبياً</button></div></li>
+      </ol>
+    </div>
+
+    <div class="section-title" style="margin-top:18px"><h2>👤 حسابي</h2></div>
+    <div class="card">
+      <div class="field"><label>الاسم</label><input class="inp" id="s-name" value="${esc(me.name)}" maxlength="30"></div>
+      <div class="field"><label>اللون</label><div class="colors">${COLORS.map(c => `<button data-act="pickColor" data-v="${c}" class="${me.color === c ? 'on' : ''}" style="background:${c}"></button>`).join('')}</div></div>
+      <div class="field"><label>ساعات الهدوء <span class="opt">لا تصلك فيها أي إشعارات</span></label>
+        <div class="row2"><input class="inp" type="time" id="s-qs" value="${esc(me.quietStart)}"><input class="inp" type="time" id="s-qe" value="${esc(me.quietEnd)}"></div>
+        <p class="hint">مثال: من ١١:٠٠ م إلى ٤:٣٠ ص. اتركهما فارغين لإلغائها.</p></div>
+      <label class="switch-row"><span><b>إيقاف كل الإشعارات مؤقتاً</b><small>مفيد في السفر أو الانشغال</small></span>
+        <span class="switch"><input type="checkbox" id="s-paused" ${me.paused ? 'checked' : ''}><i></i></span></label>
+      <button class="btn primary" data-act="saveMe">حفظ</button>
+    </div>
+
+    <div class="section-title" style="margin-top:18px"><h2>🔗 رابطك الخاص</h2></div>
+    <div class="card">${copyBox(link, 'mylink')}<p class="hint">افتحه من جوالك وأضفه إلى الشاشة الرئيسية ليصبح مثل التطبيق. لا تشاركه — فهو بمثابة كلمة المرور.</p></div>
+
+    ${me.admin ? `<div class="section-title" style="margin-top:18px"><h2>👥 الأصحاب</h2><small>أنت المشرف</small></div>
+    <div class="card">
+      ${B.users.map(u => `<div class="member">${avatar(u, true)}<div class="grow" style="flex:1;min-width:0"><b>${esc(u.name)}</b>${u.id === me.id ? ' <small style="color:var(--muted)">(أنت)</small>' : ''}</div>
+        ${u.id !== me.id ? `<button class="btn ghost small" data-act="copyLink" data-tok="${esc(u.token)}">نسخ رابطه</button><button class="icon-btn" data-act="rmUser" data-id="${u.id}" title="حذف">🗑️</button>` : ''}</div>`).join('')}
+      <div class="copy" style="margin-top:12px"><input class="inp" id="newUser" placeholder="اسم صاحبك" maxlength="30" style="direction:rtl;text-align:right;font-family:inherit;font-size:15px"><button class="btn primary small" style="width:auto" data-act="addUser">إضافة</button></div>
+      <p class="hint">بعد الإضافة انسخ رابطه وأرسله له، وسيجد اسم قناة الإشعارات في إعداداته.</p>
+    </div>` : ''}
+  </div>`;
+}
+
+/* ===================== محرر المهام ===================== */
+function openEditor(t){
+  E = t ? JSON.parse(JSON.stringify(t)) : {emoji:'🕌', title:'', question:'', private:false, assignees:B.users.map(u => u.id), days:[...ALL],
+    start:'05:00', end:'22:00', interval:60, maxPerDay:0, priority:3, escalate:true, notifyPartner:true, active:true};
+  if (B.users.length < 2 && !t) E.private = true;
+  renderEditor(true);
+}
+function renderEditor(first){
+  const sh = $('.sheet'); const top = sh ? sh.scrollTop : 0;
+  $('#sheet').innerHTML = `<div class="sheet-wrap"><div class="sheet-bg" data-act="e-close"></div><div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head"><h2>${E.id ? 'تعديل المهمة' : 'مهمة جديدة'}</h2><button class="icon-btn" data-act="e-close" aria-label="إغلاق">✕</button></div>
+    <div class="field"><label>الرمز</label><div class="emojis">${EMOJIS.map(x => `<button class="emo ${E.emoji === x ? 'on' : ''}" data-act="e-set" data-k="emoji" data-v="${x}">${x}</button>`).join('')}</div></div>
+    <div class="field"><label>عنوان المهمة</label><input class="inp" data-bind="title" value="${esc(E.title)}" maxlength="80" placeholder="مثال: ثلاث تكبيرات إحرام"></div>
+    <div class="field"><label>سؤال التذكير <span class="opt">اختياري</span></label><input class="inp" data-bind="question" value="${esc(E.question)}" maxlength="200" placeholder="هل أدركت تكبيرة الإحرام مع الإمام اليوم؟"></div>
+    <div class="field"><label>لمن المهمة؟</label>
+      <div class="seg"><button class="${E.private ? 'on' : ''}" data-act="e-set" data-k="private" data-v="1">🔒 خاصة بي</button><button class="${!E.private ? 'on' : ''}" data-act="e-set" data-k="private" data-v="0">👥 مشتركة</button></div>
+      ${!E.private ? `<div class="chips" style="margin-top:10px">${B.users.map(u => `<button class="chip ${E.assignees.includes(u.id) ? 'on' : ''}" data-act="e-who" data-id="${u.id}">${avatar(u, true)}${u.id === B.me.id ? 'أنا' : esc(u.name)}</button>`).join('')}</div>` : ''}
+      <p class="hint">${E.private ? 'لا يراها أحد غيرك، ولا تصل إشعاراتها إلا لك.' : B.users.length < 2 ? 'أضف صاحبك من الإعدادات أولاً ليظهر هنا.' : 'كل شخص يُذكَّر بمفرده حتى يسجّل، ويرى الجميع حالة بعضهم.'}</p></div>
+    <div class="field"><label>الأيام</label>
+      <div class="days">${ALL.map(d => `<button class="day ${E.days.includes(d) ? 'on' : ''}" data-act="e-day" data-v="${d}" title="${DAY_FULL[d]}">${DAY_SHORT[d]}</button>`).join('')}</div>
+      <div class="quick"><button data-act="e-days" data-v="all">كل يوم</button><button data-act="e-days" data-v="work">الأحد – الخميس</button><button data-act="e-days" data-v="mt">الإثنين والخميس</button><button data-act="e-days" data-v="fri">الجمعة</button></div></div>
+    <div class="row2">
+      <div class="field"><label>يبدأ التذكير</label><input class="inp" type="time" data-bind="start" value="${esc(E.start)}"></div>
+      <div class="field"><label>ينتهي</label><input class="inp" type="time" data-bind="end" value="${esc(E.end)}"></div></div>
+    <div class="field"><label>كرّر التذكير ما لم تُسجَّل إجابة</label>
+      <div class="chips">${INTERVALS.map(([v, l]) => `<button class="chip ${E.interval === v ? 'on' : ''}" data-act="e-set" data-k="interval" data-v="${v}">${l}</button>`).join('')}</div></div>
+    ${E.interval ? `<div class="field"><label>أقصى عدد تذكيرات في اليوم</label>
+      <div class="chips">${[[0,'بلا حد'],[2,'٢'],[3,'٣'],[5,'٥'],[8,'٨'],[12,'١٢']].map(([v, l]) => `<button class="chip ${Number(E.maxPerDay) === v ? 'on' : ''}" data-act="e-set" data-k="maxPerDay" data-v="${v}">${l}</button>`).join('')}</div></div>` : ''}
+    <div class="field"><label>قوة الإشعار</label>
+      <div class="seg">${PRIOS.map(([v, l]) => `<button class="${E.priority === v ? 'on' : ''}" data-act="e-set" data-k="priority" data-v="${v}">${l}</button>`).join('')}</div></div>
+    ${E.interval ? `<label class="switch-row"><span><b>تصعيد تدريجي</b><small>يزداد إلحاح الإشعار كلما تأخرت الإجابة</small></span><span class="switch"><input type="checkbox" data-bind="escalate" ${E.escalate ? 'checked' : ''}><i></i></span></label>` : ''}
+    ${!E.private ? `<label class="switch-row"><span><b>بشّر الآخرين عند التسجيل</b><small>يصل لأصحابك إشعار بإنجازك تشجيعاً لهم</small></span><span class="switch"><input type="checkbox" data-bind="notifyPartner" ${E.notifyPartner ? 'checked' : ''}><i></i></span></label>` : ''}
+    <div id="e-preview">${previewHTML()}</div>
+    <div class="sheet-actions">
+      <button class="btn primary" data-act="e-save">${E.id ? 'حفظ التعديلات' : 'إنشاء المهمة'}</button>
+      ${E.id ? `<button class="btn ghost danger" data-act="e-del">حذف</button>` : ''}
+    </div>
+  </div></div>`;
+  const nsh = $('.sheet'); if (!first) nsh.scrollTop = top;
+}
+function previewHTML(){
+  const who = E.private ? 'لك' : E.assignees.length === B.users.length && B.users.length > 1 ? 'لكل الأصحاب' : 'لـ ' + E.assignees.map(id => id === B.me.id ? 'أنت' : user(id).name).join(' و');
+  const others = E.private ? [] : E.assignees.filter(id => id !== B.me.id);
+  const q = E.question || ('هل أنجزت: ' + (E.title || '…') + '؟');
+  const msg = q + (others.length ? '\n' + others.map(id => '⏳ ' + user(id).name).join('   ') : '');
+  const rep = E.interval ? `، ويتكرر ${intervalText(E.interval)}${E.maxPerDay ? ` (بحد أقصى ${ar(E.maxPerDay)} مرات)` : ''} حتى تُسجَّل الإجابة` : ' مرة واحدة';
+  const ok = E.days.length && toMin(E.end) > toMin(E.start);
+  return `<div class="pv-wrap"><div class="pv-label">معاينة الإشعار</div><div class="pv">
+      <div class="pv-top"><i></i>ntfy · الآن</div><b>${esc(E.emoji)} ${esc(E.title || 'عنوان المهمة')}</b><p>${esc(msg)}</p>
+      <div class="pv-acts"><span>✅ نعم</span><span>❌ لا</span><span>فتح</span></div></div></div>
+    <p class="summary-text">${ok ? `📅 يصل التذكير ${esc(who)} ${daysText(E.days)} من ${fmtTime(E.start)} إلى ${fmtTime(E.end)}${rep}. الضغط على «نعم» أو «لا» من الإشعار نفسه يكفي.` : '⚠️ اختر يوماً واحداً على الأقل واجعل وقت النهاية بعد البداية.'}</p>`;
+}
+function closeEditor(){ E = null; $('#sheet').innerHTML = ''; }
+
+/* ===================== أحداث ===================== */
+async function run(fn, okMsg){
+  if (BUSY) return; BUSY = true;
+  try { const d = await fn(); if (d && d.me) applyBoot(d); if (okMsg) toast(okMsg); return d; }
+  catch(e){ toast(e.message, true); if (B) render(); }
+  finally { BUSY = false; }
+}
+function confetti(){
+  const box = document.createElement('div'); box.className = 'confetti';
+  const set = ['🌟','✨','🌿','🎉','💚','⭐'];
+  for (let i = 0; i < 28; i++){ const s = document.createElement('span'); s.textContent = set[i % set.length];
+    s.style.left = Math.random() * 100 + 'vw'; s.style.animationDelay = Math.random() * .7 + 's'; s.style.fontSize = 16 + Math.random() * 18 + 'px'; box.appendChild(s); }
+  document.body.appendChild(box); setTimeout(() => box.remove(), 3600);
+}
+function copyText(id){
+  const el = document.getElementById(id); el.select(); el.setSelectionRange(0, 9999);
+  let ok = false; try { ok = document.execCommand('copy'); } catch(e){}
+  if (!ok && navigator.clipboard) navigator.clipboard.writeText(el.value).then(() => toast('تم النسخ ✓'), () => toast('حدّد النص وانسخه يدوياً'));
+  else toast(ok ? 'تم النسخ ✓' : 'حدّد النص وانسخه يدوياً');
+}
+function ask(msg, yesLabel){
+  return new Promise(res => {
+    const w = document.createElement('div'); w.className = 'sheet-wrap'; w.style.alignItems = 'center'; w.style.zIndex = 70;
+    w.innerHTML = `<div class="sheet-bg"></div><div class="card" style="position:relative;max-width:340px;margin:16px;padding:20px"><p style="margin:0 0 16px;font-weight:600">${esc(msg)}</p>
+      <div style="display:flex;gap:8px"><button class="btn primary small" style="background:var(--no)" data-y>${esc(yesLabel || 'نعم')}</button><button class="btn ghost small" style="flex:1" data-n>إلغاء</button></div></div>`;
+    document.body.appendChild(w);
+    w.addEventListener('click', e => { if (e.target.closest('[data-y]')) { w.remove(); res(true); } else if (e.target.closest('[data-n]') || e.target.classList.contains('sheet-bg')) { w.remove(); res(false); } });
+  });
+}
+
+const ACT = {
+  nav: el => { VIEW = el.dataset.v; render(); window.scrollTo(0, 0); },
+  ans: el => {
+    const id = el.dataset.id, v = el.dataset.v, t = B.tasks.find(x => x.id === id);
+    const before = B.tasks.filter(x => isToday(x) && x.assignees.includes(B.me.id) && val(x, B.me.id) !== 'yes').length;
+    R[B.today + '|' + id + '|' + B.me.id] = v; render();
+    if (v === 'yes' && before === 1) confetti();
+    run(() => call('answer', {taskId:id, value:v}), v === 'yes' ? 'بارك الله فيك ✅' : v === 'no' ? 'سُجّلت — لعل غداً أفضل 🤍' : 'أُلغي التسجيل');
+  },
+  nudge: el => run(() => call('nudge', {taskId:el.dataset.id, userId:el.dataset.u}), 'وصله تنبيهك 👋'),
+  newTask: () => openEditor(null),
+  preset: el => { openEditor(null); const p = PRESETS[+el.dataset.i]; Object.assign(E, p, {days: p.days ? [...p.days] : [...ALL]}); renderEditor(true); },
+  editTask: el => openEditor(B.tasks.find(t => t.id === el.dataset.id)),
+  test: () => run(() => call('testNotify'), 'أُرسل — تفقّد جوالك 📱'),
+  copy: el => copyText(el.dataset.t),
+  copyLink: el => { const id = 'tmpcopy'; let i = document.getElementById(id); if (!i){ i = document.createElement('input'); i.id = id; i.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(i); } i.value = B.appUrl + '?u=' + el.dataset.tok; copyText(id); },
+  pickColor: el => { B.me.color = el.dataset.v; document.querySelectorAll('.colors button').forEach(b => b.classList.toggle('on', b === el)); },
+  saveMe: () => run(() => call('updateMe', {name:$('#s-name').value, quietStart:$('#s-qs').value, quietEnd:$('#s-qe').value, paused:$('#s-paused').checked, color:B.me.color}), 'تم الحفظ ✓'),
+  addUser: () => { const n = $('#newUser').value.trim(); if (!n) return toast('اكتب اسم صاحبك', true); run(() => call('addUser', {name:n}), 'أُضيف ✓ انسخ رابطه وأرسله له'); },
+  rmUser: async el => { if (await ask('حذف هذا العضو ومهامه؟ لا يمكن التراجع.', 'حذف')) run(() => call('removeUser', {id:el.dataset.id}), 'حُذف'); },
+  'e-close': () => closeEditor(),
+  'e-set': el => { const k = el.dataset.k, v = el.dataset.v; E[k] = k === 'private' ? v === '1' : k === 'emoji' ? v : Number(v);
+    if (k === 'private' && !E.private && !E.assignees.length) E.assignees = [B.me.id]; renderEditor(); },
+  'e-who': el => { const id = el.dataset.id; E.assignees = E.assignees.includes(id) ? E.assignees.filter(x => x !== id) : [...E.assignees, id]; renderEditor(); },
+  'e-day': el => { const d = +el.dataset.v; E.days = E.days.includes(d) ? E.days.filter(x => x !== d) : [...E.days, d].sort(); renderEditor(); },
+  'e-days': el => { E.days = {all:[...ALL], work:[0,1,2,3,4], mt:[1,4], fri:[5]}[el.dataset.v]; renderEditor(); },
+  'e-save': async () => {
+    if (!E.title.trim()) return toast('اكتب عنوان المهمة', true);
+    if (!E.private && !E.assignees.length) return toast('اختر شخصاً واحداً على الأقل', true);
+    const isNew = !E.id, payload = E;
+    const d = await run(() => call('saveTask', payload), isNew ? 'أُنشئت المهمة 🌱' : 'حُفظت التعديلات ✓');
+    if (d) { closeEditor(); if (isNew) { VIEW = 'today'; render(); } }
+  },
+  'e-del': async () => { if (!(await ask('حذف المهمة «' + E.title + '» وسجلها؟', 'حذف'))) return; const id = E.id; const d = await run(() => call('deleteTask', {id}), 'حُذفت المهمة'); if (d) closeEditor(); },
+};
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (!el || el.tagName === 'INPUT') return;
+  e.preventDefault(); const f = ACT[el.dataset.act]; if (f) f(el);
+});
+document.addEventListener('change', e => {
+  const el = e.target;
+  if (el.dataset.act === 'toggleTask') return run(() => call('toggleTask', {id:el.dataset.id, active:el.checked}), el.checked ? 'فُعّلت المهمة' : 'أُوقفت المهمة');
+  if (el.dataset.bind && E && el.type === 'checkbox') { E[el.dataset.bind] = el.checked; $('#e-preview').innerHTML = previewHTML(); }
+});
+document.addEventListener('input', e => {
+  const el = e.target;
+  if (el.dataset.bind && E && el.type !== 'checkbox') { E[el.dataset.bind] = el.value; $('#e-preview').innerHTML = previewHTML(); }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && E) closeEditor(); });
+setInterval(() => { if (B && !E && VIEW === 'today' && !BUSY) render(); }, 60000);
+
+/* ===================== البداية ===================== */
+function splash(inner){ $('#root').innerHTML = `<div class="splash"><div style="width:100%">${inner}</div></div>`; }
+async function start(){
+  TOKEN = await getToken();
+  try {
+    if (TOKEN) return applyBoot(await call('boot'));
+  } catch(e){
+    try { localStorage.removeItem('tawasaw_token'); } catch(x){}
+    TOKEN = '';
+    return splash(`<div class="brand">تواصَوا</div><p>${esc(e.message)}</p>`);
+  }
+  let st;
+  try { st = await call('status'); } catch(e){ return splash(`<div class="brand">تواصَوا</div><p>${esc(e.message)}</p>`); }
+  if (!st.ready) return splash(`<div class="brand">تواصَوا</div><p>لم يُجهَّز الخادم بعد: شغّل الدالة <b>setup</b> من محرر Apps Script.</p>`);
+  if (!IN_GAS && !st.initialized) return splash(`<div class="brand">تواصَوا</div><p>لإنشاء أول حساب افتح رابط Google للتطبيق (الذي ينتهي بـ /exec).</p>`);
+  if (st.initialized) return splash(`<div class="brand">تواصَوا</div><p class="ayah">وَتَوَاصَوْا بِالْحَقِّ وَتَوَاصَوْا بِالصَّبْرِ</p><p>افتح التطبيق من رابطك الخاص.<br>إن لم يكن لديك رابط، اطلبه من صاحب التطبيق.</p>`);
+  splash(`<div class="brand">تواصَوا</div><p class="ayah">وَتَوَاصَوْا بِالْحَقِّ وَتَوَاصَوْا بِالصَّبْرِ</p>
+    <div class="card"><h3 style="margin:0 0 6px">أهلاً بك 🌿</h3><p style="color:var(--muted);margin:0 0 14px;font-size:14px">أنت أول من يفتح التطبيق، فستكون المشرف. ما اسمك؟</p>
+      <div class="field"><input class="inp" id="init-name" placeholder="اسمك" maxlength="30"></div>
+      <button class="btn primary" id="init-go">ابدأ</button></div>`);
+  $('#init-go').onclick = async () => {
+    const name = $('#init-name').value.trim(); if (!name) return toast('اكتب اسمك', true);
+    $('#init-go').disabled = true;
+    try {
+      const r = await call('init', {name});
+      TOKEN = r.token;
+      try { localStorage.setItem('tawasaw_token', TOKEN); } catch(e){}
+      splash(`<div class="brand">تواصَوا</div><div class="card"><h3 style="margin:0 0 6px">هذا رابطك الخاص 🔑</h3>
+        <p style="color:var(--muted);font-size:14px;margin:0 0 12px">احفظه — هو مفتاح دخولك. افتحه دائماً منه، وأضفه للشاشة الرئيسية في جوالك.</p>
+        ${copyBox(r.link, 'firstlink')}<a class="btn primary" style="margin-top:12px;text-decoration:none" href="${esc(r.link)}" target="_top">افتح التطبيق</a></div>`);
+    } catch(e){ toast(e.message, true); $('#init-go').disabled = false; }
+  };
+}
+start();
+</script>
+</body>
+</html>
