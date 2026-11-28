@@ -253,7 +253,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp
 const ar = n => Number(n).toLocaleString('ar-EG');
 
 /* رابط Google Apps Script (/exec) — تستخدمه الواجهة عند فتحها من GitHub Pages */
-const API_URL = '';
+const API_URL = 'https://script.google.com/macros/s/AKfycby2zsP42IgnqD-mVc5RQ3QBupvbn52DLl2cHbn3by-v-D5OS59VXj1sQExTmG9gXJ4/exec';
 const IN_GAS = !!(window.google && google.script && google.script.run);
 
 function call(action, payload){
