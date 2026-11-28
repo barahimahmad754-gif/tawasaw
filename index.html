@@ -573,7 +573,7 @@ function pushBannerHTML(){
 }
 
 function viewSettings(){
-  const me = B.me, link = B.appUrl + '?u=' + me.token;
+  const me = B.me;
   return `<div class="section">
     <div class="section-title"><h2>🔔 الإشعارات</h2><small>${me.devices.length ? ar(me.devices.length) + ' جهاز مفعّل' : ''}</small></div>
     <div class="card">${pushCardHTML()}</div>
@@ -590,16 +590,15 @@ function viewSettings(){
       <button class="btn primary" data-act="saveMe">حفظ</button>
     </div>
 
-    <div class="section-title" style="margin-top:18px"><h2>🔗 رابطك الخاص</h2></div>
-    <div class="card">${copyBox(link, 'mylink')}<p class="hint">افتحه من جوالك وأضفه إلى الشاشة الرئيسية ليصبح مثل التطبيق. لا تشاركه — فهو بمثابة كلمة المرور.</p></div>
-
-    ${me.admin ? `<div class="section-title" style="margin-top:18px"><h2>👥 الأصحاب</h2><small>أنت المشرف</small></div>
+    <div class="section-title" style="margin-top:18px"><h2>👥 الأصحاب</h2><small>${ar(B.users.length)}</small></div>
     <div class="card">
       ${B.users.map(u => `<div class="member">${avatar(u, true)}<div class="grow" style="flex:1;min-width:0"><b>${esc(u.name)}</b>${u.id === me.id ? ' <small style="color:var(--muted)">(أنت)</small>' : ''}</div>
-        ${u.id !== me.id ? `<button class="btn ghost small" data-act="copyLink" data-tok="${esc(u.token)}">نسخ رابطه</button><button class="icon-btn" data-act="rmUser" data-id="${u.id}" title="حذف">🗑️</button>` : ''}</div>`).join('')}
-      <div class="copy" style="margin-top:12px"><input class="inp" id="newUser" placeholder="اسم صاحبك" maxlength="30" style="direction:rtl;text-align:right;font-family:inherit;font-size:15px"><button class="btn primary small" style="width:auto" data-act="addUser">إضافة</button></div>
-      <p class="hint">بعد الإضافة انسخ رابطه وأرسله له، وسيجد اسم قناة الإشعارات في إعداداته.</p>
-    </div>` : ''}
+        ${me.admin && u.id !== me.id ? `<button class="icon-btn" data-act="rmUser" data-id="${u.id}" title="حذف">🗑️</button>` : ''}</div>`).join('')}
+      <p class="hint">صاحبك يفتح نفس رابط التطبيق ويضغط «أنا جديد» ويكتب اسمه.</p>
+      <div style="margin-top:8px">${copyBox(B.appUrl, 'applink')}</div>
+    </div>
+
+    <button class="btn ghost" style="width:100%;margin-top:6px" data-act="switchUser">🔄 تبديل الشخص على هذا الجهاز</button>
   </div>`;
 }
 
@@ -703,6 +702,7 @@ const ACT = {
   editTask: el => openEditor(B.tasks.find(t => t.id === el.dataset.id)),
   test: () => run(() => call('testNotify'), 'أُرسل — سيصلك خلال ثوانٍ 📱'),
   enablePush: () => enablePush(),
+  switchUser: () => switchUser(),
   disablePush: () => disablePush(),
   copy: el => copyText(el.dataset.t),
   copyLink: el => { const id = 'tmpcopy'; let i = document.getElementById(id); if (!i){ i = document.createElement('input'); i.id = id; i.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(i); } i.value = B.appUrl + '?u=' + el.dataset.tok; copyText(id); },
@@ -755,44 +755,45 @@ async function start(){
       return;
     }
   } catch(e){
-    if (/الرابط غير صالح/.test(e.message)) { try { localStorage.removeItem('tawasaw_token'); } catch(x){} TOKEN = ''; }
+    if (/اختر اسمك/.test(e.message)) { setToken(''); return showPicker(); }
     return splash(`<div class="brand">تواصَوا</div><p>${esc(e.message)}</p><p><button class="btn ghost small" style="color:#fff;background:rgba(255,255,255,.15)" onclick="location.reload()">إعادة المحاولة</button></p>`);
   }
-  let st;
-  try { st = await call('status'); } catch(e){ return splash(`<div class="brand">تواصَوا</div><p>${esc(e.message)}</p>`); }
-  if (!st.ready) return splash(`<div class="brand">تواصَوا</div><p>لم يُجهَّز الخادم بعد: شغّل الدالة <b>setup</b> من محرر Apps Script.</p>`);
-  if (!IN_GAS && !st.initialized) return splash(`<div class="brand">تواصَوا</div><p>لإنشاء أول حساب افتح رابط Google للتطبيق (الذي ينتهي بـ /exec).</p>`);
-  if (st.initialized) {
-    splash(`<div class="brand">تواصَوا</div><p class="ayah">وَتَوَاصَوْا بِالْحَقِّ وَتَوَاصَوْا بِالصَّبْرِ</p>
-      <div class="card"><h3 style="margin:0 0 6px">ادخل برابطك الخاص 🔑</h3>
-        <p style="color:var(--muted);margin:0 0 12px;font-size:14px">الصق الرابط الذي وصلك (أو اطلبه من صاحب التطبيق).</p>
-        <div class="field"><input class="inp" id="link-in" placeholder="https://…?u=…" style="direction:ltr;text-align:left"></div>
-        <button class="btn primary" id="link-go">دخول</button></div>`);
-    $('#link-go').onclick = () => {
-      const v = $('#link-in').value.trim(); const m = v.match(/[?&]u=([A-Za-z0-9]+)/) || v.match(/^([A-Za-z0-9]{16,})$/);
-      if (!m) return toast('الرابط غير صحيح', true);
-      TOKEN = m[1]; try { localStorage.setItem('tawasaw_token', TOKEN); } catch(e){}
-      $('#root').innerHTML = '<div class="splash"><div><div class="brand">تواصَوا</div><div class="loader"></div></div></div>';
-      start();
-    };
-    return;
+  showPicker();
+}
+function setToken(t){ TOKEN = t; try { t ? localStorage.setItem('tawasaw_token', t) : localStorage.removeItem('tawasaw_token'); } catch(e){} }
+function enterAs(token){ setToken(token); $('#root').innerHTML = '<div class="splash"><div><div class="brand">تواصَوا</div><div class="loader"></div></div></div>'; start(); }
+
+/** شاشة «مين أنت؟» — كل شخص له غرفته */
+async function showPicker(){
+  let users;
+  try { users = (await call('profiles')).users; } catch(e){
+    return splash(`<div class="brand">تواصَوا</div><p>${esc(e.message)}</p><p><button class="btn ghost small" style="color:#fff;background:rgba(255,255,255,.15)" onclick="location.reload()">إعادة المحاولة</button></p>`);
   }
   splash(`<div class="brand">تواصَوا</div><p class="ayah">وَتَوَاصَوْا بِالْحَقِّ وَتَوَاصَوْا بِالصَّبْرِ</p>
-    <div class="card"><h3 style="margin:0 0 6px">أهلاً بك 🌿</h3><p style="color:var(--muted);margin:0 0 14px;font-size:14px">أنت أول من يفتح التطبيق، فستكون المشرف. ما اسمك؟</p>
-      <div class="field"><input class="inp" id="init-name" placeholder="اسمك" maxlength="30"></div>
-      <button class="btn primary" id="init-go">ابدأ</button></div>`);
-  $('#init-go').onclick = async () => {
-    const name = $('#init-name').value.trim(); if (!name) return toast('اكتب اسمك', true);
-    $('#init-go').disabled = true;
-    try {
-      const r = await call('init', {name});
-      TOKEN = r.token;
-      try { localStorage.setItem('tawasaw_token', TOKEN); } catch(e){}
-      splash(`<div class="brand">تواصَوا</div><div class="card"><h3 style="margin:0 0 6px">هذا رابطك الخاص 🔑</h3>
-        <p style="color:var(--muted);font-size:14px;margin:0 0 12px">احفظه — هو مفتاح دخولك. افتحه دائماً منه، وأضفه للشاشة الرئيسية في جوالك.</p>
-        ${copyBox(r.link, 'firstlink')}<a class="btn primary" style="margin-top:12px;text-decoration:none" href="${esc(r.link)}" target="_top">افتح التطبيق</a></div>`);
-    } catch(e){ toast(e.message, true); $('#init-go').disabled = false; }
+    <div class="card">
+      ${users.length ? `<h3 style="margin:0 0 12px">مين أنت؟</h3>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px;margin-bottom:16px">
+          ${users.map(u => `<button class="pick" data-id="${esc(u.id)}" style="display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 6px;border-radius:18px;background:var(--soft)">
+            <div class="avatar" style="width:56px;height:56px;border-radius:18px;font-size:24px;background:${esc(u.color)}">${esc(Array.from(u.name)[0])}</div><b style="font-size:15px">${esc(u.name)}</b></button>`).join('')}
+        </div><p style="color:var(--muted);font-size:13px;margin:0 0 8px">أو أضف نفسك:</p>`
+      : `<h3 style="margin:0 0 6px">أهلاً بك 🌿</h3><p style="color:var(--muted);margin:0 0 12px;font-size:14px">ما اسمك؟</p>`}
+      <div style="display:flex;gap:8px"><input class="inp" id="new-name" placeholder="اسمك" maxlength="30"><button class="btn primary small" style="width:auto" id="new-go">${users.length ? 'أنا جديد' : 'ابدأ'}</button></div>
+    </div>`);
+  document.querySelectorAll('.pick').forEach(b => b.onclick = async () => {
+    try { enterAs((await call('login', {userId: b.dataset.id})).token); } catch(e){ toast(e.message, true); }
+  });
+  $('#new-go').onclick = async () => {
+    const name = $('#new-name').value.trim(); if (!name) return toast('اكتب اسمك', true);
+    $('#new-go').disabled = true;
+    try { enterAs((await call('join', {name})).token); } catch(e){ toast(e.message, true); $('#new-go').disabled = false; }
   };
+}
+async function switchUser(){
+  if (!(await ask('تبديل الشخص على هذا الجهاز؟ ستتوقف إشعاراتك عليه.', 'تبديل'))) return;
+  try { if (PUSH_OK) { const reg = await swReg(); const sub = await reg.pushManager.getSubscription(); if (sub) { await call('unsubscribe', {endpoint: sub.endpoint}); await sub.unsubscribe(); } } } catch(e){}
+  setToken(''); B = null; PUSH = {state:'unknown', endpoint:''}; VIEW = 'today';
+  try { const c = await caches.open('tawasaw-cfg'); await c.delete('/__tawasaw_cfg'); } catch(e){}
+  showPicker();
 }
 start();
 </script>

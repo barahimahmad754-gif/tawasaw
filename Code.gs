@@ -73,7 +73,6 @@ function doPost(e) {
   let out;
   try {
     const b = JSON.parse((e && e.postData && e.postData.contents) || '{}');
-    if (b.action === 'init') throw new Error('افتح رابط Google للتطبيق لإنشاء أول حساب');
     out = api(b.token, b.action, b.payload);
   } catch (err) {
     out = JSON.stringify({ ok: false, error: String((err && err.message) || err) });
@@ -99,15 +98,26 @@ function handle_(token, action, p) {
   lock.waitLock(20000);
   try {
     const users = readTable_('Users');
-    if (action === 'init') {
-      if (users.length) throw new Error('التطبيق مُهيّأ مسبقاً. اطلب رابطك من صاحب التطبيق.');
+    // الدخول: كل شخص يختار اسمه (غرفته) من القائمة، أو يضيف نفسه
+    if (action === 'profiles') {
+      return { users: users.map(function (u) { return { id: u.id, name: u.name, color: u.color }; }) };
+    }
+    if (action === 'login') {
+      const u = users.filter(function (x) { return x.id === p.userId; })[0];
+      if (!u) throw new Error('هذا الاسم غير موجود');
+      return { token: u.token };
+    }
+    if (action === 'join' || action === 'init') {
+      if (users.length >= 20) throw new Error('وصلت للحد الأعلى من الأشخاص');
       const name = cleanName_(p.name);
-      const u = newUser_(name, true, 0);
-      writeTable_('Users', [u]);
-      return { token: u.token, link: appLink_(u) };
+      if (users.some(function (u) { return u.name === name; })) throw new Error('هذا الاسم موجود — اختره من القائمة');
+      const u = newUser_(name, users.length === 0, users.length);
+      users.push(u);
+      writeTable_('Users', users);
+      return { token: u.token };
     }
     const me = users.filter(function (u) { return u.token === token; })[0];
-    if (!me) throw new Error('الرابط غير صالح. اطلب رابطك الخاص من صاحب التطبيق.');
+    if (!me) throw new Error('اختر اسمك من جديد');
 
     switch (action) {
       case 'boot': return boot_(me);
