@@ -3,14 +3,13 @@
  * «وَتَوَاصَوْا بِالْحَقِّ وَتَوَاصَوْا بِالصَّبْرِ»
  *
  * الخادم: Google Apps Script (مجاني، يعمل على حسابك في Google)
- * الإشعارات: ntfy.sh (تطبيق مجاني على الجوال، بلا حساب)
+ * الإشعارات: Web Push من داخل التطبيق نفسه (بدون تطبيقات إضافية)
  * البيانات: ملف Google Sheets يُنشأ تلقائياً عند تشغيل setup
  */
 
 const CONFIG = {
   TZ: 'Asia/Riyadh',
   APP_NAME: 'تواصَوا',
-  NTFY_SERVER: 'https://ntfy.sh',
   PAGE_URL: 'https://barahimahmad754-gif.github.io/tawasaw/',       // رابط الواجهة على GitHub Pages (مثل https://name.github.io/tawasaw/) — اتركه فارغاً لاستخدام رابط Google
   TICK_MINUTES: 5,      // كل كم دقيقة يفحص الخادم المهام (1، 5، 10، 15، 30)
   HISTORY_DAYS: 60,     // كم يوماً من السجل يُرسل للواجهة
@@ -155,15 +154,35 @@ function handle_(token, action, p) {
         return boot_(me);
       }
       case 'testNotify': {
+        if (!(me.subs || []).length) throw new Error('فعّل الإشعارات على جهازك أولاً');
         const ok = push_(me, {
           title: '🔔 ' + CONFIG.APP_NAME + ' يعمل!',
-          message: 'أهلاً ' + me.name + '، الإشعارات وصلت بنجاح ✨\nجرّب الأزرار بالأسفل.',
-          priority: 4,
-          click: appLink_(me),
-          actions: [{ action: 'view', label: 'فتح التطبيق', url: appLink_(me) }],
+          body: 'أهلاً ' + me.name + '، الإشعارات وصلت بنجاح ✨',
+          priority: 4, tag: 'test',
         });
-        if (!ok) throw new Error('تعذّر الإرسال إلى خادم الإشعارات، حاول لاحقاً');
+        if (!ok) throw new Error('تعذّر إرسال الإشعار — جرّب إعادة تفعيل الإشعارات');
         return { sent: true };
+      }
+      case 'pending': {
+        const props = PropertiesService.getScriptProperties();
+        const q = JSON.parse(props.getProperty('PQ_' + me.id) || '[]');
+        props.deleteProperty('PQ_' + me.id);
+        const cutoff = Date.now() - 6 * 3600000;
+        return { items: q.filter(function (m) { return m.ts > cutoff; }) };
+      }
+      case 'subscribe': {
+        const ep = String(p.endpoint || '');
+        if (!/^https:\/\/[^\s]{10,800}$/.test(ep)) throw new Error('اشتراك غير صالح');
+        me.subs = (me.subs || []).filter(function (s) { return s.endpoint !== ep; });
+        me.subs.push({ endpoint: ep, ts: Date.now() });
+        if (me.subs.length > 5) me.subs = me.subs.slice(-5);
+        writeTable_('Users', users);
+        return boot_(me);
+      }
+      case 'unsubscribe': {
+        me.subs = (me.subs || []).filter(function (s) { return s.endpoint !== String(p.endpoint || ''); });
+        writeTable_('Users', users);
+        return boot_(me);
       }
       case 'nudge': {
         const tasks = readTable_('Tasks');
@@ -176,10 +195,8 @@ function handle_(token, action, p) {
         cache.put(key, '1', 900);
         push_(to, {
           title: '👋 ' + me.name + ' يذكّرك',
-          message: t.emoji + ' ' + (t.question || t.title) + '\n«الدالّ على الخير كفاعله»',
-          priority: 4,
-          click: appLink_(to),
-          actions: answerActions_(to, t),
+          body: t.emoji + ' ' + (t.question || t.title) + '\n«الدالّ على الخير كفاعله»',
+          priority: 4, taskId: t.id, tag: 'task-' + t.id,
         });
         return { sent: true };
       }
@@ -207,6 +224,7 @@ function tick() {
 
     const answered = {};
     readResponses_(n.date).forEach(function (r) { answered[r.taskId + '|' + r.userId] = r.value; });
+    const toPush = {};
 
     tasks.forEach(function (t) {
       if (t.days.indexOf(n.dow) < 0) return;
@@ -220,18 +238,20 @@ function tick() {
         if (t.interval === 0 && s.c >= 1) return;
         if (t.maxPerDay && s.c >= t.maxPerDay) return;
         if (s.l && n.d.getTime() - s.l < t.interval * 60000 - 90000) return;
-        if (sendReminder_(t, u, s.c, users, answered)) {
-          s.c += 1; s.l = n.d.getTime(); state.m[key] = s;
-        }
+        if (!(u.subs || []).length) return;
+        enqueue_(u, reminderMsg_(t, u, s.c, users, answered));
+        toPush[u.id] = u;
+        s.c += 1; s.l = n.d.getTime(); state.m[key] = s;
       });
     });
     props.setProperty('NOTIFY_STATE', JSON.stringify(state));
+    Object.keys(toPush).forEach(function (id) { webPush_(toPush[id]); });
   } finally {
     lock.releaseLock();
   }
 }
 
-function sendReminder_(t, u, count, users, answered) {
+function reminderMsg_(t, u, count, users, answered) {
   let msg = t.question || ('هل أنجزت: ' + t.title + '؟');
   const partners = t.assignees.filter(function (id) { return id !== u.id; }).map(function (id) {
     const p = users.filter(function (x) { return x.id === id; })[0];
@@ -243,39 +263,146 @@ function sendReminder_(t, u, count, users, answered) {
   if (count > 0) msg += '\n🔁 التذكير رقم ' + (count + 1);
   let pr = t.priority || 3;
   if (t.escalate) pr = Math.min(5, pr + Math.floor(count / 2));
-  return push_(u, {
-    title: t.emoji + ' ' + t.title,
-    message: msg,
-    priority: pr,
-    click: appLink_(u),
-    actions: answerActions_(u, t),
-  });
+  return { title: t.emoji + ' ' + t.title, body: msg, priority: pr, taskId: t.id, tag: 'task-' + t.id };
 }
 
-function answerActions_(u, t) {
-  const base = execUrl_() + '?a=ans&u=' + encodeURIComponent(u.token) + '&t=' + encodeURIComponent(t.id) + '&v=';
-  return [
-    { action: 'http', label: '✅ نعم', url: base + 'yes', method: 'GET', clear: true },
-    { action: 'http', label: '❌ لا', url: base + 'no', method: 'GET', clear: true },
-    { action: 'view', label: 'فتح', url: appLink_(u) },
-  ];
-}
-
+/* ============================================================
+ * ٣-ب) الإشعارات من داخل التطبيق (Web Push)
+ * الخادم يرسل «تنبيهاً فارغاً» موقّعاً (VAPID)، فيستيقظ التطبيق على الجوال
+ * ويجلب نص الإشعار من الطابور (pending) ثم يعرضه.
+ * ============================================================ */
 function push_(u, msg) {
-  if (!u || !u.topic) return false;
-  const body = Object.assign({ topic: u.topic }, msg);
-  try {
-    const r = UrlFetchApp.fetch(CONFIG.NTFY_SERVER, {
-      method: 'post', contentType: 'application/json; charset=utf-8',
-      payload: JSON.stringify(body), muteHttpExceptions: true,
-    });
-    if (r.getResponseCode() >= 300) console.error('ntfy', r.getResponseCode(), r.getContentText());
-    return r.getResponseCode() < 300;
-  } catch (e) {
-    console.error(e);
-    return false;
-  }
+  if (!u || !(u.subs || []).length) return false;
+  enqueue_(u, msg);
+  return webPush_(u);
 }
+
+function enqueue_(u, msg) {
+  const props = PropertiesService.getScriptProperties();
+  const key = 'PQ_' + u.id;
+  const q = JSON.parse(props.getProperty(key) || '[]').filter(function (m) { return !msg.tag || m.tag !== msg.tag; });
+  q.push(Object.assign({ id: rid_(8), ts: Date.now() }, msg));
+  props.setProperty(key, JSON.stringify(q.slice(-15)));
+}
+
+function webPush_(u) {
+  const subs = (u.subs || []).slice();
+  if (!subs.length) return false;
+  const keys = vapidKeys_();
+  let ok = false, dead = [];
+  subs.forEach(function (s) {
+    try {
+      const aud = s.endpoint.match(/^https:\/\/[^\/]+/)[0];
+      const r = UrlFetchApp.fetch(s.endpoint, {
+        method: 'post', muteHttpExceptions: true,
+        headers: { Authorization: 'vapid t=' + vapidJwt_(aud, keys) + ', k=' + keys.pub, TTL: '43200', Urgency: 'high' },
+      });
+      const code = r.getResponseCode();
+      if (code === 404 || code === 410) dead.push(s.endpoint);
+      else if (code < 300) ok = true;
+      else console.error('push', code, r.getContentText().slice(0, 300));
+    } catch (e) { console.error(e); }
+  });
+  if (dead.length) {
+    const users = readTable_('Users');
+    const me = users.filter(function (x) { return x.id === u.id; })[0];
+    if (me) {
+      me.subs = (me.subs || []).filter(function (s) { return dead.indexOf(s.endpoint) < 0; });
+      u.subs = me.subs;
+      writeTable_('Users', users);
+    }
+  }
+  return ok;
+}
+
+function vapidKeys_() {
+  const props = PropertiesService.getScriptProperties();
+  const saved = props.getProperty('VAPID');
+  if (saved) return JSON.parse(saved);
+  let d = BigInt(0);
+  while (d === BigInt(0)) d = EC_.mod(EC_.bytesToBig(sha256Bytes_(Utilities.getUuid() + Utilities.getUuid() + Date.now())), EC_.N);
+  const pub = EC_.publicKey(d);
+  const keys = { d: d.toString(16), pub: b64url_([4].concat(pub)) };
+  props.setProperty('VAPID', JSON.stringify(keys));
+  return keys;
+}
+
+function vapidJwt_(aud, keys) {
+  const cache = CacheService.getScriptCache();
+  const ck = 'jwt|' + aud;
+  const hit = cache.get(ck);
+  if (hit) return hit;
+  const enc = function (o) { return b64url_(Utilities.newBlob(JSON.stringify(o)).getBytes()); };
+  const input = enc({ typ: 'JWT', alg: 'ES256' }) + '.' +
+    enc({ aud: aud, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: pageUrl_() || 'mailto:noreply@example.com' });
+  const d = BigInt('0x' + keys.d);
+  const hash = sha256Bytes_(input);
+  const sig = EC_.sign(hash, d, function (counter) {
+    return unsigned_(Utilities.computeHmacSha256Signature(signed_(hash.concat([counter])), signed_(EC_.bigToBytes(d))));
+  });
+  const jwt = input + '.' + b64url_(sig);
+  cache.put(ck, jwt, 10 * 3600);
+  return jwt;
+}
+
+function sha256Bytes_(s) { return unsigned_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8)); }
+function unsigned_(a) { return Array.prototype.map.call(a, function (b) { return b & 255; }); }
+function signed_(a) { return a.map(function (b) { return b > 127 ? b - 256 : b; }); }
+function b64url_(bytes) { return Utilities.base64EncodeWebSafe(signed_(bytes)).replace(/=+$/, ''); }
+
+/** منحنى P-256 والتوقيع ES256 (بلا مكتبات) */
+const EC_ = (function () {
+  const B = function (x) { return BigInt(x); };
+  const ZERO = B(0), ONE = B(1), TWO = B(2), THREE = B(3), FOUR = B(4), EIGHT = B(8);
+  const P = B('0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff');
+  const N = B('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
+  const G = [B('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'),
+             B('0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5'), ONE];
+  function mod(a, m) { const r = a % m; return r < ZERO ? r + m : r; }
+  function modPow(b, e, m) { let r = ONE; b = mod(b, m); while (e > ZERO) { if (e & ONE) r = (r * b) % m; b = (b * b) % m; e >>= ONE; } return r; }
+  function inv(a, m) { return modPow(mod(a, m), m - TWO, m); }
+  function dbl(p) {
+    if (!p || p[1] === ZERO) return null;
+    const X = p[0], Y = p[1], Z = p[2];
+    const delta = mod(Z * Z, P), gamma = mod(Y * Y, P), beta = mod(X * gamma, P);
+    const alpha = mod(THREE * (X - delta) * (X + delta), P);
+    const X3 = mod(alpha * alpha - EIGHT * beta, P);
+    const Z3 = mod((Y + Z) * (Y + Z) - gamma - delta, P);
+    const Y3 = mod(alpha * (FOUR * beta - X3) - EIGHT * gamma * gamma, P);
+    return [X3, Y3, Z3];
+  }
+  function add(p, q) {
+    if (!p) return q; if (!q) return p;
+    const Z1Z1 = mod(p[2] * p[2], P), Z2Z2 = mod(q[2] * q[2], P);
+    const U1 = mod(p[0] * Z2Z2, P), U2 = mod(q[0] * Z1Z1, P);
+    const S1 = mod(p[1] * q[2] * Z2Z2, P), S2 = mod(q[1] * p[2] * Z1Z1, P);
+    if (U1 === U2) return S1 === S2 ? dbl(p) : null;
+    const H = mod(U2 - U1, P), R = mod(S2 - S1, P), HH = mod(H * H, P), HHH = mod(H * HH, P);
+    const X3 = mod(R * R - HHH - TWO * U1 * HH, P);
+    const Y3 = mod(R * (U1 * HH - X3) - S1 * HHH, P);
+    return [X3, Y3, mod(H * p[2] * q[2], P)];
+  }
+  function mul(k, pt) { let r = null, a = pt; while (k > ZERO) { if (k & ONE) r = add(r, a); a = dbl(a); k >>= ONE; } return r; }
+  function affine(p) { const zi = inv(p[2], P), zi2 = mod(zi * zi, P); return [mod(p[0] * zi2, P), mod(p[1] * zi2 * zi, P)]; }
+  function bigToBytes(x) { const h = x.toString(16).padStart(64, '0'); const out = []; for (let i = 0; i < 64; i += 2) out.push(parseInt(h.substr(i, 2), 16)); return out; }
+  function bytesToBig(a) { return B('0x' + (a.map(function (b) { return (b & 255).toString(16).padStart(2, '0'); }).join('') || '0')); }
+  function publicKey(d) { const q = affine(mul(d, G)); return bigToBytes(q[0]).concat(bigToBytes(q[1])); }
+  /** hash: مصفوفة بايتات SHA-256 — kFn(counter): بايتات عشوائية حتمية لكل محاولة */
+  function sign(hash, d, kFn) {
+    const e = mod(bytesToBig(hash), N);
+    for (let c = 0; c < 50; c++) {
+      const k = mod(bytesToBig(kFn(c)), N);
+      if (k === ZERO) continue;
+      const r = mod(affine(mul(k, G))[0], N);
+      if (r === ZERO) continue;
+      const s = mod(inv(k, N) * (e + r * d), N);
+      if (s === ZERO) continue;
+      return bigToBytes(r).concat(bigToBytes(s));
+    }
+    throw new Error('فشل التوقيع');
+  }
+  return { N: N, mod: mod, sign: sign, publicKey: publicKey, bigToBytes: bigToBytes, bytesToBig: bytesToBig };
+})();
 
 /* ============================================================
  * ٤) تسجيل الإجابات
@@ -302,9 +429,10 @@ function notifyPartners_(t, me, value) {
   Object.keys(ids).forEach(function (id) {
     const u = users.filter(function (x) { return x.id === id; })[0];
     if (!u || u.paused || inQuiet_(u, mins)) return;
+    const own = t.assignees.indexOf(u.id) >= 0 && !readResponses_(now_().date).some(function (r) { return r.taskId === t.id && r.userId === u.id; });
     push_(u, value === 'yes'
-      ? { title: '✅ ' + me.name + ' أنجز', message: t.emoji + ' ' + t.title + '\nبارك الله فيه — وأنت؟ 💪', priority: 2, click: appLink_(u) }
-      : { title: '🤍 ' + me.name + ' لم يُنجز اليوم', message: t.emoji + ' ' + t.title + '\nشجّعه وادعُ له بالتوفيق', priority: 2, click: appLink_(u) });
+      ? { title: '✅ ' + me.name + ' أنجز', body: t.emoji + ' ' + t.title + '\nبارك الله فيه' + (own ? ' — وأنت؟ 💪' : ''), priority: 2, taskId: own ? t.id : '', tag: 'p-' + t.id + '-' + me.id }
+      : { title: '🤍 ' + me.name + ' لم يُنجز اليوم', body: t.emoji + ' ' + t.title + '\nشجّعه وادعُ له بالتوفيق', priority: 2, tag: 'p-' + t.id + '-' + me.id });
   });
 }
 
@@ -401,10 +529,12 @@ function boot_(me) {
   const notif = {};
   if (state.date === n.date) Object.keys(state.m).forEach(function (k) { if (ids[k.split('|')[0]]) notif[k] = state.m[k]; });
   return {
-    appName: CONFIG.APP_NAME, tz: CONFIG.TZ, tick: CONFIG.TICK_MINUTES, ntfy: CONFIG.NTFY_SERVER,
+    appName: CONFIG.APP_NAME, tz: CONFIG.TZ, tick: CONFIG.TICK_MINUTES,
     appUrl: pageUrl_(), today: n.date, dow: n.dow, mins: n.mins, serverNow: n.d.getTime(),
     me: { id: me.id, name: me.name, color: me.color, admin: !!me.admin, paused: !!me.paused,
-      quietStart: me.quietStart || '', quietEnd: me.quietEnd || '', topic: me.topic, token: me.token },
+      quietStart: me.quietStart || '', quietEnd: me.quietEnd || '', token: me.token,
+      devices: (me.subs || []).map(function (s) { return s.endpoint; }) },
+    vapidKey: vapidKeys_().pub,
     users: users.map(function (u) {
       const o = { id: u.id, name: u.name, color: u.color, admin: !!u.admin };
       if (me.admin) o.token = u.token;
@@ -455,7 +585,7 @@ function setResponse_(date, taskId, userId, value, prev) {
   }
 }
 function newUser_(name, admin, i) {
-  return { id: 'u' + rid_(8), name: name, token: rid_(24), topic: 'tawasaw-' + rid_(16).toLowerCase(),
+  return { id: 'u' + rid_(8), name: name, token: rid_(24), subs: [],
     admin: !!admin, paused: false, quietStart: '', quietEnd: '', color: COLORS[i % COLORS.length], created: Date.now() };
 }
 /** رابط Google (/exec) — تُرسل إليه إجابات أزرار الإشعار */

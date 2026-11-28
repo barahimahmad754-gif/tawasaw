@@ -368,6 +368,7 @@ function render(){
         <b>${ar(done)}/${ar(mine.length)}</b></div>
       <div><h3>${headline}</h3><p>${sub}</p></div>
     </div>
+    ${VIEW !== 'settings' ? pushBannerHTML() : ''}
     ${B.me.paused ? `<div class="paused-banner">⏸️ إشعاراتك موقوفة مؤقتاً — <button class="link" data-act="nav" data-v="settings">تفعيل</button></div>` : ''}
     ${VIEW === 'today' ? viewToday(mine) : VIEW === 'tasks' ? viewTasks() : VIEW === 'stats' ? viewStats() : viewSettings()}
     <div class="footer">وَتَوَاصَوْا بِالْحَقِّ وَتَوَاصَوْا بِالصَّبْرِ</div>
@@ -509,19 +510,73 @@ function viewStats(){
 function copyBox(value, id){
   return `<div class="copy"><input class="inp" id="${id}" readonly value="${esc(value)}"><button class="btn ghost small" data-act="copy" data-t="${id}">نسخ</button></div>`;
 }
+/* ===================== الإشعارات (Web Push) ===================== */
+const IS_IOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const IS_STANDALONE = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+const PUSH_OK = !IN_GAS && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+let PUSH = { state: 'unknown', endpoint: '' }; // on | off | denied | ios-install | unsupported
+
+function b64ToBytes(s){ s = s.replace(/-/g,'+').replace(/_/g,'/'); s += '='.repeat((4 - s.length % 4) % 4); return Uint8Array.from(atob(s), c => c.charCodeAt(0)); }
+async function swReg(){ return navigator.serviceWorker.register('sw.js'); }
+async function saveCfg(){
+  if (!PUSH_OK || !TOKEN) return;
+  try { const c = await caches.open('tawasaw-cfg'); await c.put('/__tawasaw_cfg', new Response(JSON.stringify({api: API_URL, token: TOKEN}), {headers:{'Content-Type':'application/json'}})); } catch(e){}
+}
+async function syncPush(){
+  if (IN_GAS) { PUSH.state = 'unsupported'; return; }
+  if (!PUSH_OK) { PUSH.state = IS_IOS && !IS_STANDALONE ? 'ios-install' : 'unsupported'; return; }
+  try {
+    await saveCfg();
+    const reg = await swReg();
+    const sub = await reg.pushManager.getSubscription();
+    if (Notification.permission === 'denied') { PUSH.state = 'denied'; return; }
+    if (sub) {
+      PUSH = { state: 'on', endpoint: sub.endpoint };
+      if (!B.me.devices.includes(sub.endpoint)) { const d = await call('subscribe', {endpoint: sub.endpoint}); B.me.devices = d.me.devices; }
+    } else PUSH.state = 'off';
+  } catch(e){ PUSH.state = 'off'; }
+}
+async function enablePush(){
+  if (PUSH.state === 'ios-install') return toast('أضف التطبيق للشاشة الرئيسية أولاً ثم افتحه منها', true);
+  if (!PUSH_OK) return toast('هذا المتصفح لا يدعم الإشعارات', true);
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { PUSH.state = perm === 'denied' ? 'denied' : 'off'; render(); return toast('لم يُسمح بالإشعارات', true); }
+    await saveCfg();
+    const reg = await swReg(); await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64ToBytes(B.vapidKey)});
+    PUSH = { state: 'on', endpoint: sub.endpoint };
+    await run(() => call('subscribe', {endpoint: sub.endpoint}), 'فُعّلت الإشعارات على هذا الجهاز 🔔');
+  } catch(e){ toast('تعذّر التفعيل: ' + e.message, true); }
+}
+async function disablePush(){
+  try { const reg = await swReg(); const sub = await reg.pushManager.getSubscription(); if (sub) { await sub.unsubscribe(); await run(() => call('unsubscribe', {endpoint: sub.endpoint}), 'أُوقفت الإشعارات على هذا الجهاز'); } PUSH.state = 'off'; render(); } catch(e){ toast(e.message, true); }
+}
+function pushCardHTML(){
+  const s = PUSH.state;
+  if (s === 'on') return `<div class="row"><div class="emo-badge">✅</div><div class="grow"><div class="t">الإشعارات مفعّلة على هذا الجهاز</div><div class="s">تصلك التذكيرات حتى لو كان التطبيق مغلقاً</div></div></div>
+    <div style="display:flex;gap:8px;margin-top:12px"><button class="btn primary small" data-act="test">📨 إشعار تجريبي</button><button class="btn ghost small" data-act="disablePush">إيقاف على هذا الجهاز</button></div>`;
+  if (s === 'ios-install') return `<div class="row"><div class="emo-badge">📲</div><div class="grow"><div class="t">خطوة واحدة على iPhone</div></div></div>
+    <ol class="steps" style="margin-top:12px"><li>اضغط زر المشاركة <b>⎋</b> في Safari</li><li>اختر <b>«إضافة إلى الشاشة الرئيسية»</b></li><li>افتح «تواصَوا» من الشاشة الرئيسية، ثم فعّل الإشعارات من هنا</li></ol>`;
+  if (s === 'denied') return `<div class="row"><div class="emo-badge">🔕</div><div class="grow"><div class="t">الإشعارات محظورة</div><div class="s">اسمح بها من إعدادات المتصفح أو الجوال لهذا الموقع، ثم أعد فتح التطبيق</div></div></div>`;
+  if (s === 'unsupported') return `<div class="row"><div class="emo-badge">ℹ️</div><div class="grow"><div class="t">افتح التطبيق من رابطك على الجوال</div><div class="s">الإشعارات تعمل من رابط التطبيق في Chrome على Android، أو بعد إضافته للشاشة الرئيسية على iPhone</div></div></div>`;
+  return `<div class="row"><div class="emo-badge">🔔</div><div class="grow"><div class="t">فعّل الإشعارات على هذا الجهاز</div><div class="s">لتصلك التذكيرات وتجيب «نعم/لا» من الإشعار نفسه</div></div></div>
+    <button class="btn primary" style="margin-top:12px" data-act="enablePush">تفعيل الإشعارات</button>`;
+}
+function pushBannerHTML(){
+  if (PUSH.state !== 'off' && PUSH.state !== 'ios-install') return '';
+  return `<div class="card" style="margin:14px 16px 0;border-color:var(--gold);display:flex;align-items:center;gap:12px">
+    <div class="emo-badge" style="background:var(--gold-soft)">🔔</div>
+    <div style="flex:1"><b>${PUSH.state === 'ios-install' ? 'أضف التطبيق للشاشة الرئيسية' : 'فعّل الإشعارات'}</b><div class="s" style="color:var(--muted);font-size:13px">حتى تصلك التذكيرات على هذا الجهاز</div></div>
+    <button class="btn primary small" style="width:auto" data-act="${PUSH.state === 'ios-install' ? 'nav' : 'enablePush'}" data-v="settings">${PUSH.state === 'ios-install' ? 'كيف؟' : 'تفعيل'}</button></div>`;
+}
+
 function viewSettings(){
   const me = B.me, link = B.appUrl + '?u=' + me.token;
   return `<div class="section">
-    <div class="section-title"><h2>🔔 الإشعارات على جوالك</h2></div>
-    <div class="card">
-      <ol class="steps">
-        <li>ثبّت تطبيق <b>ntfy</b> المجاني على جوالك
-          <div class="stores"><a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy">Android</a><a href="https://apps.apple.com/app/ntfy/id1625396347">iPhone</a></div></li>
-        <li>افتحه واضغط <b>+</b> ثم الصق اسم قناتك:${copyBox(me.topic, 'topic')}
-          <p class="hint">القناة سرية خاصة بك — لا تشاركها مع أحد.</p></li>
-        <li>جرّب الآن: <div style="margin-top:8px"><button class="btn ghost small" data-act="test">📨 أرسل إشعاراً تجريبياً</button></div></li>
-      </ol>
-    </div>
+    <div class="section-title"><h2>🔔 الإشعارات</h2><small>${me.devices.length ? ar(me.devices.length) + ' جهاز مفعّل' : ''}</small></div>
+    <div class="card">${pushCardHTML()}</div>
 
     <div class="section-title" style="margin-top:18px"><h2>👤 حسابي</h2></div>
     <div class="card">
@@ -597,8 +652,8 @@ function previewHTML(){
   const rep = E.interval ? `، ويتكرر ${intervalText(E.interval)}${E.maxPerDay ? ` (بحد أقصى ${ar(E.maxPerDay)} مرات)` : ''} حتى تُسجَّل الإجابة` : ' مرة واحدة';
   const ok = E.days.length && toMin(E.end) > toMin(E.start);
   return `<div class="pv-wrap"><div class="pv-label">معاينة الإشعار</div><div class="pv">
-      <div class="pv-top"><i></i>ntfy · الآن</div><b>${esc(E.emoji)} ${esc(E.title || 'عنوان المهمة')}</b><p>${esc(msg)}</p>
-      <div class="pv-acts"><span>✅ نعم</span><span>❌ لا</span><span>فتح</span></div></div></div>
+      <div class="pv-top"><i></i>تواصَوا · الآن</div><b>${esc(E.emoji)} ${esc(E.title || 'عنوان المهمة')}</b><p>${esc(msg)}</p>
+      <div class="pv-acts"><span>✅ نعم</span><span>❌ لا</span></div></div></div>
     <p class="summary-text">${ok ? `📅 يصل التذكير ${esc(who)} ${daysText(E.days)} من ${fmtTime(E.start)} إلى ${fmtTime(E.end)}${rep}. الضغط على «نعم» أو «لا» من الإشعار نفسه يكفي.` : '⚠️ اختر يوماً واحداً على الأقل واجعل وقت النهاية بعد البداية.'}</p>`;
 }
 function closeEditor(){ E = null; $('#sheet').innerHTML = ''; }
@@ -646,7 +701,9 @@ const ACT = {
   newTask: () => openEditor(null),
   preset: el => { openEditor(null); const p = PRESETS[+el.dataset.i]; Object.assign(E, p, {days: p.days ? [...p.days] : [...ALL]}); renderEditor(true); },
   editTask: el => openEditor(B.tasks.find(t => t.id === el.dataset.id)),
-  test: () => run(() => call('testNotify'), 'أُرسل — تفقّد جوالك 📱'),
+  test: () => run(() => call('testNotify'), 'أُرسل — سيصلك خلال ثوانٍ 📱'),
+  enablePush: () => enablePush(),
+  disablePush: () => disablePush(),
   copy: el => copyText(el.dataset.t),
   copyLink: el => { const id = 'tmpcopy'; let i = document.getElementById(id); if (!i){ i = document.createElement('input'); i.id = id; i.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(i); } i.value = B.appUrl + '?u=' + el.dataset.tok; copyText(id); },
   pickColor: el => { B.me.color = el.dataset.v; document.querySelectorAll('.colors button').forEach(b => b.classList.toggle('on', b === el)); },
@@ -688,9 +745,15 @@ setInterval(() => { if (B && !E && VIEW === 'today' && !BUSY) render(); }, 60000
 /* ===================== البداية ===================== */
 function splash(inner){ $('#root').innerHTML = `<div class="splash"><div style="width:100%">${inner}</div></div>`; }
 async function start(){
-  TOKEN = await getToken();
+  if (!TOKEN) TOKEN = await getToken();
   try {
-    if (TOKEN) return applyBoot(await call('boot'));
+    if (TOKEN) {
+      applyBoot(await call('boot'));
+      await syncPush(); render();
+      if (PUSH_OK) navigator.serviceWorker.addEventListener('message', ev => { if (ev.data && ev.data.type === 'refresh' && !BUSY) call('boot').then(applyBoot, () => {}); });
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !BUSY && !E) call('boot').then(applyBoot, () => {}); });
+      return;
+    }
   } catch(e){
     if (/الرابط غير صالح/.test(e.message)) { try { localStorage.removeItem('tawasaw_token'); } catch(x){} TOKEN = ''; }
     return splash(`<div class="brand">تواصَوا</div><p>${esc(e.message)}</p><p><button class="btn ghost small" style="color:#fff;background:rgba(255,255,255,.15)" onclick="location.reload()">إعادة المحاولة</button></p>`);
@@ -699,7 +762,21 @@ async function start(){
   try { st = await call('status'); } catch(e){ return splash(`<div class="brand">تواصَوا</div><p>${esc(e.message)}</p>`); }
   if (!st.ready) return splash(`<div class="brand">تواصَوا</div><p>لم يُجهَّز الخادم بعد: شغّل الدالة <b>setup</b> من محرر Apps Script.</p>`);
   if (!IN_GAS && !st.initialized) return splash(`<div class="brand">تواصَوا</div><p>لإنشاء أول حساب افتح رابط Google للتطبيق (الذي ينتهي بـ /exec).</p>`);
-  if (st.initialized) return splash(`<div class="brand">تواصَوا</div><p class="ayah">وَتَوَاصَوْا بِالْحَقِّ وَتَوَاصَوْا بِالصَّبْرِ</p><p>افتح التطبيق من رابطك الخاص.<br>إن لم يكن لديك رابط، اطلبه من صاحب التطبيق.</p>`);
+  if (st.initialized) {
+    splash(`<div class="brand">تواصَوا</div><p class="ayah">وَتَوَاصَوْا بِالْحَقِّ وَتَوَاصَوْا بِالصَّبْرِ</p>
+      <div class="card"><h3 style="margin:0 0 6px">ادخل برابطك الخاص 🔑</h3>
+        <p style="color:var(--muted);margin:0 0 12px;font-size:14px">الصق الرابط الذي وصلك (أو اطلبه من صاحب التطبيق).</p>
+        <div class="field"><input class="inp" id="link-in" placeholder="https://…?u=…" style="direction:ltr;text-align:left"></div>
+        <button class="btn primary" id="link-go">دخول</button></div>`);
+    $('#link-go').onclick = () => {
+      const v = $('#link-in').value.trim(); const m = v.match(/[?&]u=([A-Za-z0-9]+)/) || v.match(/^([A-Za-z0-9]{16,})$/);
+      if (!m) return toast('الرابط غير صحيح', true);
+      TOKEN = m[1]; try { localStorage.setItem('tawasaw_token', TOKEN); } catch(e){}
+      $('#root').innerHTML = '<div class="splash"><div><div class="brand">تواصَوا</div><div class="loader"></div></div></div>';
+      start();
+    };
+    return;
+  }
   splash(`<div class="brand">تواصَوا</div><p class="ayah">وَتَوَاصَوْا بِالْحَقِّ وَتَوَاصَوْا بِالصَّبْرِ</p>
     <div class="card"><h3 style="margin:0 0 6px">أهلاً بك 🌿</h3><p style="color:var(--muted);margin:0 0 14px;font-size:14px">أنت أول من يفتح التطبيق، فستكون المشرف. ما اسمك؟</p>
       <div class="field"><input class="inp" id="init-name" placeholder="اسمك" maxlength="30"></div>
