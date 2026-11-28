@@ -98,20 +98,29 @@ function handle_(token, action, p) {
   lock.waitLock(20000);
   try {
     const users = readTable_('Users');
-    // الدخول: كل شخص يختار اسمه (غرفته) من القائمة، أو يضيف نفسه
-    if (action === 'profiles') {
-      return { users: users.map(function (u) { return { id: u.id, name: u.name, color: u.color }; }) };
-    }
+    // الدخول: الاسم + رمز سري من ٤ أرقام (لا تُعرض قائمة الأسماء لأحد)
     if (action === 'login') {
-      const u = users.filter(function (x) { return x.id === p.userId; })[0];
-      if (!u) throw new Error('هذا الاسم غير موجود');
+      const name = String(p.name || '').trim();
+      const u = users.filter(function (x) { return sameName_(x.name, name); })[0];
+      const cache = CacheService.getScriptCache();
+      const fk = 'fail|' + (u ? u.id : name);
+      const fails = Number(cache.get(fk) || 0);
+      if (fails >= 5) throw new Error('محاولات كثيرة — انتظر ربع ساعة ثم حاول');
+      if (!u || !u.pinHash || u.pinHash !== pinHash_(u, p.pin)) {
+        cache.put(fk, String(fails + 1), 900);
+        if (u && !u.pinHash) throw new Error('هذا الحساب لم يضع رمزاً سرياً بعد — ادخل من جهازه المعتاد وضع الرمز');
+        throw new Error('الاسم أو الرمز غير صحيح');
+      }
+      cache.remove(fk);
       return { token: u.token };
     }
     if (action === 'join' || action === 'init') {
       if (users.length >= 20) throw new Error('وصلت للحد الأعلى من الأشخاص');
       const name = cleanName_(p.name);
-      if (users.some(function (u) { return u.name === name; })) throw new Error('هذا الاسم موجود — اختره من القائمة');
+      if (users.some(function (u) { return sameName_(u.name, name); })) throw new Error('هذا الاسم مستخدم — اختر اسماً آخر أو ادخل من «دخول»');
+      validPin_(p.pin);
       const u = newUser_(name, users.length === 0, users.length);
+      u.pinSalt = rid_(16); u.pinHash = pinHash_(u, p.pin);
       users.push(u);
       writeTable_('Users', users);
       return { token: u.token };
@@ -142,6 +151,13 @@ function handle_(token, action, p) {
         me.quietEnd = validTime_(p.quietEnd, '');
         me.paused = !!p.paused;
         if (COLORS.indexOf(p.color) >= 0) me.color = p.color;
+        writeTable_('Users', users);
+        return boot_(me);
+      }
+      case 'setPin': {
+        if (me.pinHash && me.pinHash !== pinHash_(me, p.oldPin)) throw new Error('الرمز الحالي غير صحيح');
+        validPin_(p.pin);
+        me.pinSalt = rid_(16); me.pinHash = pinHash_(me, p.pin);
         writeTable_('Users', users);
         return boot_(me);
       }
@@ -543,12 +559,10 @@ function boot_(me) {
     appUrl: pageUrl_(), today: n.date, dow: n.dow, mins: n.mins, serverNow: n.d.getTime(),
     me: { id: me.id, name: me.name, color: me.color, admin: !!me.admin, paused: !!me.paused,
       quietStart: me.quietStart || '', quietEnd: me.quietEnd || '', token: me.token,
-      devices: (me.subs || []).map(function (s) { return s.endpoint; }) },
+      devices: (me.subs || []).map(function (s) { return s.endpoint; }), hasPin: !!me.pinHash },
     vapidKey: vapidKeys_().pub,
     users: users.map(function (u) {
-      const o = { id: u.id, name: u.name, color: u.color, admin: !!u.admin };
-      if (me.admin) o.token = u.token;
-      return o;
+      return { id: u.id, name: u.name, color: u.color, admin: !!u.admin };
     }),
     tasks: tasks, responses: responses, notif: notif,
   };
@@ -628,6 +642,11 @@ function cleanName_(s) {
   const n = String(s || '').trim().slice(0, 30);
   if (!n) throw new Error('اكتب الاسم');
   return n;
+}
+function sameName_(a, b) { return String(a).trim().toLowerCase() === String(b).trim().toLowerCase(); }
+function validPin_(pin) { if (!/^\d{4}$/.test(String(pin || ''))) throw new Error('الرمز السري ٤ أرقام'); }
+function pinHash_(u, pin) {
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, (u.pinSalt || '') + '|' + String(pin || '') + '|' + u.id, Utilities.Charset.UTF_8));
 }
 function rid_(n) { return (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').slice(0, n || 12); }
 function esc_(s) {

@@ -594,11 +594,12 @@ function viewSettings(){
     <div class="card">
       ${B.users.map(u => `<div class="member">${avatar(u, true)}<div class="grow" style="flex:1;min-width:0"><b>${esc(u.name)}</b>${u.id === me.id ? ' <small style="color:var(--muted)">(أنت)</small>' : ''}</div>
         ${me.admin && u.id !== me.id ? `<button class="icon-btn" data-act="rmUser" data-id="${u.id}" title="حذف">🗑️</button>` : ''}</div>`).join('')}
-      <p class="hint">صاحبك يفتح نفس رابط التطبيق ويضغط «أنا جديد» ويكتب اسمه.</p>
+      <p class="hint">صاحبك يفتح نفس رابط التطبيق ويضغط «أنا جديد» ويختار اسمه ورمزه.</p>
       <div style="margin-top:8px">${copyBox(B.appUrl, 'applink')}</div>
     </div>
 
-    <button class="btn ghost" style="width:100%;margin-top:6px" data-act="switchUser">🔄 تبديل الشخص على هذا الجهاز</button>
+    <button class="btn ghost" style="width:100%;margin-top:6px" data-act="changePin">🔒 ${me.hasPin ? 'تغيير الرمز السري' : 'ضع رمزاً سرياً'}</button>
+    <button class="btn ghost" style="width:100%;margin-top:10px" data-act="switchUser">🚪 تسجيل الخروج من هذا الجهاز</button>
   </div>`;
 }
 
@@ -703,6 +704,15 @@ const ACT = {
   test: () => run(() => call('testNotify'), 'أُرسل — سيصلك خلال ثوانٍ 📱'),
   enablePush: () => enablePush(),
   switchUser: () => switchUser(),
+  changePin: () => pinSheet(false),
+  'pin-close': () => { $('#sheet').innerHTML = ''; },
+  'pin-save': async () => {
+    const old = $('#pin-old') ? $('#pin-old').value.trim() : '', pin = $('#pin-new').value.trim();
+    if (!/^\d{4}$/.test(pin)) return toast('الرمز السري ٤ أرقام', true);
+    if (pin !== $('#pin-new2').value.trim()) return toast('الرمزان غير متطابقين', true);
+    const d = await run(() => call('setPin', {oldPin: old, pin}), 'حُفظ الرمز السري 🔒');
+    if (d) $('#sheet').innerHTML = '';
+  },
   disablePush: () => disablePush(),
   copy: el => copyText(el.dataset.t),
   copyLink: el => { const id = 'tmpcopy'; let i = document.getElementById(id); if (!i){ i = document.createElement('input'); i.id = id; i.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(i); } i.value = B.appUrl + '?u=' + el.dataset.tok; copyText(id); },
@@ -750,6 +760,7 @@ async function start(){
     if (TOKEN) {
       applyBoot(await call('boot'));
       await syncPush(); render();
+      if (!B.me.hasPin) pinSheet(true);
       if (PUSH_OK) navigator.serviceWorker.addEventListener('message', ev => { if (ev.data && ev.data.type === 'refresh' && !BUSY) call('boot').then(applyBoot, () => {}); });
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !BUSY && !E) call('boot').then(applyBoot, () => {}); });
       return;
@@ -763,33 +774,52 @@ async function start(){
 function setToken(t){ TOKEN = t; try { t ? localStorage.setItem('tawasaw_token', t) : localStorage.removeItem('tawasaw_token'); } catch(e){} }
 function enterAs(token){ setToken(token); $('#root').innerHTML = '<div class="splash"><div><div class="brand">تواصَوا</div><div class="loader"></div></div></div>'; start(); }
 
-/** شاشة «مين أنت؟» — كل شخص له غرفته */
-async function showPicker(){
-  let users;
-  try { users = (await call('profiles')).users; } catch(e){
-    return splash(`<div class="brand">تواصَوا</div><p>${esc(e.message)}</p><p><button class="btn ghost small" style="color:#fff;background:rgba(255,255,255,.15)" onclick="location.reload()">إعادة المحاولة</button></p>`);
-  }
+/** شاشة الدخول: الاسم + رمز سري من ٤ أرقام — لا تُعرض أسماء أحد */
+const PIN_ATTRS = 'type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" style="direction:ltr;text-align:center;letter-spacing:10px;font-size:22px"';
+function showPicker(mode){
+  mode = mode || 'login';
+  const isNew = mode === 'join';
   splash(`<div class="brand">تواصَوا</div><p class="ayah">وَتَوَاصَوْا بِالْحَقِّ وَتَوَاصَوْا بِالصَّبْرِ</p>
     <div class="card">
-      ${users.length ? `<h3 style="margin:0 0 12px">مين أنت؟</h3>
-        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px;margin-bottom:16px">
-          ${users.map(u => `<button class="pick" data-id="${esc(u.id)}" style="display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 6px;border-radius:18px;background:var(--soft)">
-            <div class="avatar" style="width:56px;height:56px;border-radius:18px;font-size:24px;background:${esc(u.color)}">${esc(Array.from(u.name)[0])}</div><b style="font-size:15px">${esc(u.name)}</b></button>`).join('')}
-        </div><p style="color:var(--muted);font-size:13px;margin:0 0 8px">أو أضف نفسك:</p>`
-      : `<h3 style="margin:0 0 6px">أهلاً بك 🌿</h3><p style="color:var(--muted);margin:0 0 12px;font-size:14px">ما اسمك؟</p>`}
-      <div style="display:flex;gap:8px"><input class="inp" id="new-name" placeholder="اسمك" maxlength="30"><button class="btn primary small" style="width:auto" id="new-go">${users.length ? 'أنا جديد' : 'ابدأ'}</button></div>
+      <div class="seg" style="margin-bottom:16px"><button class="${!isNew ? 'on' : ''}" id="tab-login">دخول</button><button class="${isNew ? 'on' : ''}" id="tab-join">أنا جديد</button></div>
+      <div class="field"><label>الاسم</label><input class="inp" id="lg-name" maxlength="30" placeholder="اسمك" autocomplete="username"></div>
+      <div class="field"><label>${isNew ? 'اختر رمزاً سرياً (٤ أرقام)' : 'الرمز السري'}</label><input class="inp" id="lg-pin" ${PIN_ATTRS} placeholder="••••"></div>
+      ${isNew ? `<div class="field"><label>أعد كتابة الرمز</label><input class="inp" id="lg-pin2" ${PIN_ATTRS} placeholder="••••"></div>` : ''}
+      <button class="btn primary" id="lg-go">${isNew ? 'إنشاء حسابي' : 'دخول'}</button>
+      <p class="hint" style="text-align:center">${isNew ? 'احفظ رمزك — ستحتاجه عند الدخول من جهاز آخر.' : 'ليس لديك حساب؟ اضغط «أنا جديد».'}</p>
     </div>`);
-  document.querySelectorAll('.pick').forEach(b => b.onclick = async () => {
-    try { enterAs((await call('login', {userId: b.dataset.id})).token); } catch(e){ toast(e.message, true); }
-  });
-  $('#new-go').onclick = async () => {
-    const name = $('#new-name').value.trim(); if (!name) return toast('اكتب اسمك', true);
-    $('#new-go').disabled = true;
-    try { enterAs((await call('join', {name})).token); } catch(e){ toast(e.message, true); $('#new-go').disabled = false; }
+  $('#tab-login').onclick = () => showPicker('login');
+  $('#tab-join').onclick = () => showPicker('join');
+  const go = async () => {
+    const name = $('#lg-name').value.trim(), pin = $('#lg-pin').value.trim();
+    if (!name) return toast('اكتب اسمك', true);
+    if (!/^\d{4}$/.test(pin)) return toast('الرمز السري ٤ أرقام', true);
+    if (isNew && pin !== $('#lg-pin2').value.trim()) return toast('الرمزان غير متطابقين', true);
+    $('#lg-go').disabled = true;
+    try { enterAs((await call(isNew ? 'join' : 'login', {name, pin})).token); }
+    catch(e){ toast(e.message, true); $('#lg-go').disabled = false; }
   };
+  $('#lg-go').onclick = go;
+  document.querySelectorAll('#lg-name,#lg-pin,#lg-pin2').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') go(); }));
 }
+
+/** نافذة وضع/تغيير الرمز السري */
+function pinSheet(force){
+  const has = B.me.hasPin;
+  $('#sheet').innerHTML = `<div class="sheet-wrap"><div class="sheet-bg" ${force ? '' : 'data-act="pin-close"'}></div><div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head"><h2>${has ? 'تغيير الرمز السري' : '🔒 ضع رمزاً سرياً'}</h2>${force ? '' : '<button class="icon-btn" data-act="pin-close" aria-label="إغلاق">✕</button>'}</div>
+    ${force ? '<p class="summary-text">حتى لا يدخل أحد غيرك إلى حسابك. ستحتاجه عند الدخول من أي جهاز.</p>' : ''}
+    ${has ? `<div class="field"><label>الرمز الحالي</label><input class="inp" id="pin-old" ${PIN_ATTRS} placeholder="••••"></div>` : ''}
+    <div class="field"><label>الرمز الجديد (٤ أرقام)</label><input class="inp" id="pin-new" ${PIN_ATTRS} placeholder="••••"></div>
+    <div class="field"><label>أعد كتابته</label><input class="inp" id="pin-new2" ${PIN_ATTRS} placeholder="••••"></div>
+    <div class="sheet-actions"><button class="btn primary" data-act="pin-save">حفظ الرمز</button></div>
+  </div></div>`;
+}
+
+/* (للتوافق مع النسخة السابقة) */
 async function switchUser(){
-  if (!(await ask('تبديل الشخص على هذا الجهاز؟ ستتوقف إشعاراتك عليه.', 'تبديل'))) return;
+  if (!(await ask('تسجيل الخروج من هذا الجهاز؟ ستتوقف إشعاراتك عليه.', 'خروج'))) return;
   try { if (PUSH_OK) { const reg = await swReg(); const sub = await reg.pushManager.getSubscription(); if (sub) { await call('unsubscribe', {endpoint: sub.endpoint}); await sub.unsubscribe(); } } } catch(e){}
   setToken(''); B = null; PUSH = {state:'unknown', endpoint:''}; VIEW = 'today';
   try { const c = await caches.open('tawasaw-cfg'); await c.delete('/__tawasaw_cfg'); } catch(e){}
