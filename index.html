@@ -260,6 +260,9 @@ let PUSH = { state: 'unknown' };
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ar = n => Number(n).toLocaleString('ar-EG');
+/** الأرقام العربية ١٢٣ والفارسية ۱۲۳ ← 123 */
+const digits = s => String(s == null ? '' : s).trim().replace(/[٠-٩]/g, d => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, d => d.charCodeAt(0) - 0x6F0);
+const pinOf = sel => { const el = $(sel); return el ? digits(el.value) : ''; };
 const haptic = () => { try { navigator.vibrate && navigator.vibrate(12); } catch(e){} };
 const store = { get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }, set(k, v){ try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch(e){} } };
 
@@ -464,7 +467,7 @@ function viewTasks(){
     <div class="stitle"><h2>اقتراحات سريعة</h2></div>${presetsHTML()}
     <div class="stitle"><h2>مهامي</h2><small>${ar(list.length)}</small></div>
     ${!list.length ? '<div class="card empty"><b>📋</b>لا مهام بعد</div>' : `<div class="card">${list.map(t => {
-      const who = t.private ? '🔒 خاصة' : t.assignees.map(id => id === B.me.id ? 'أنا' : user(id).name).join(' و');
+      const who = t.private ? '🔒 لي وحدي' : t.everyone ? '👥 الجميع' : '👤 ' + t.assignees.map(id => id === B.me.id ? 'أنا' : user(id).name).join(' و');
       const edit = canEdit(t);
       return `<div class="drow ${t.active === false ? 'off' : ''}">
         <div class="emo s">${esc(t.emoji)}</div>
@@ -536,6 +539,7 @@ function viewSettings(){
 
     <button class="btn ghost block" data-act="changePin">🔒 ${me.hasPin ? 'تغيير الرمز السري' : 'ضع رمزاً سرياً'}</button>
     <button class="btn ghost block danger" style="margin-top:10px" data-act="logout">🚪 تسجيل الخروج من هذا الجهاز</button>
+    <button class="btn block" style="margin-top:6px;font-size:13.5px;color:var(--muted);font-weight:500" data-act="delSheet">حذف حسابي نهائياً</button>
   </div>`;
 }
 
@@ -594,22 +598,30 @@ function openEditor(t, preset){
   E = t ? JSON.parse(JSON.stringify(t)) : {emoji:'🕌', title:'', question:'', link:'', private:false, assignees:B.users.map(u => u.id), days:[...ALL],
     start:'05:00', end:'22:00', interval:60, maxPerDay:0, priority:3, escalate:false, notifyPartner:true, active:true};
   if (preset) Object.assign(E, preset, {days: preset.days ? [...preset.days] : [...ALL]});
-  if (B.users.length < 2 && !t) E.private = true;
+  E.mode = !t ? 'all' : t.private ? 'me' : (t.everyone || (t.everyone === undefined && t.assignees.length === 1 && t.assignees[0] === t.owner)) ? 'all' : 'pick';
   E._adv = false; E._emo = false;
   renderEditor(true);
 }
 function renderEditor(first){
   const sh = $('.sheet'), top = sh ? sh.scrollTop : 0;
-  const shared = !E.private;
+  const shared = E.mode !== 'me';
+  const modeHint = E.mode === 'me' ? 'مهمة فردية: لا يراها أحد غيرك، والتذكير لك وحدك.'
+    : E.mode === 'all' ? (B.users.length > 1 ? 'مهمة جماعية: لك ولكل أصحابك — ومن ينضم لاحقاً يُضاف تلقائياً. كل واحد يُذكَّر بمفرده ويرى حالة الباقين.' : 'مهمة جماعية: أصحابك يُضافون إليها تلقائياً عند انضمامهم للتطبيق.')
+    : 'اختر من تشمله المهمة — يمكنك أن تكلّف صاحبك وحده دون نفسك.';
   $('#sheet').innerHTML = `<div class="sheet-wrap"><div class="sheet-bg" data-act="e-close"></div><div class="sheet" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
     <div class="sheet-head"><h2>${E.id ? 'تعديل المهمة' : 'مهمة جديدة'}</h2><button class="icon-btn" data-act="e-close" aria-label="إغلاق">✕</button></div>
     <div class="field"><div class="title-inp"><button class="emo" data-act="e-emo" aria-label="الرمز">${esc(E.emoji)}</button><input class="inp" data-bind="title" value="${esc(E.title)}" maxlength="80" placeholder="اسم المهمة — مثل: سماع محاضرة"></div>
       ${E._emo ? `<div class="emojis" style="margin-top:8px">${EMOJIS.map(x => `<button class="${E.emoji === x ? 'on' : ''}" data-act="e-set" data-k="emoji" data-v="${x}">${x}</button>`).join('')}</div>` : ''}</div>
     <div class="field"><label>🔗 رابط (اختياري)</label><input class="inp" data-bind="link" value="${esc(E.link || '')}" maxlength="500" inputmode="url" placeholder="رابط محاضرة أو مقطع…" style="direction:ltr;text-align:left"></div>
-    ${B.users.length > 1 ? `<div class="field"><label>لمن؟</label>
-      <div class="seg"><button class="${!shared ? 'on' : ''}" data-act="e-set" data-k="private" data-v="1">🔒 لي وحدي</button><button class="${shared ? 'on' : ''}" data-act="e-set" data-k="private" data-v="0">👥 مشتركة</button></div>
-      ${shared ? `<div class="chips" style="margin-top:8px">${B.users.map(u => `<button class="chip ${E.assignees.includes(u.id) ? 'on' : ''}" data-act="e-who" data-id="${u.id}">${avatar(u, true)}${u.id === B.me.id ? 'أنا' : esc(u.name)}</button>`).join('')}</div>` : ''}</div>` : ''}
+    <div class="field"><label>لمن المهمة؟</label>
+      <div class="seg">
+        <button class="${E.mode === 'me' ? 'on' : ''}" data-act="e-mode" data-v="me">🔒 لي وحدي</button>
+        <button class="${E.mode === 'all' ? 'on' : ''}" data-act="e-mode" data-v="all">👥 الجميع</button>
+        ${B.users.length > 1 ? `<button class="${E.mode === 'pick' ? 'on' : ''}" data-act="e-mode" data-v="pick">👤 أختار</button>` : ''}
+      </div>
+      ${E.mode === 'pick' ? `<div class="chips" style="margin-top:8px">${B.users.map(u => `<button class="chip ${E.assignees.includes(u.id) ? 'on' : ''}" data-act="e-who" data-id="${u.id}">${avatar(u, true)}${u.id === B.me.id ? 'أنا' : esc(u.name)}</button>`).join('')}</div>` : ''}
+      <p class="hint">${modeHint}</p></div>
     <div class="field"><label>الأيام</label>
       <div class="days">${ALL.map(d => `<button class="day ${E.days.includes(d) ? 'on' : ''}" data-act="e-day" data-v="${d}" aria-label="${DAY_FULL[d]}">${DAY_SHORT[d]}</button>`).join('')}</div>
       <div class="quick"><button data-act="e-days" data-v="all">كل يوم</button><button data-act="e-days" data-v="work">الأحد–الخميس</button><button data-act="e-days" data-v="mt">إثنين وخميس</button><button data-act="e-days" data-v="fri">الجمعة</button></div></div>
@@ -637,7 +649,7 @@ function renderEditor(first){
   else if (!E.id && !E.title) setTimeout(() => { const i = $('[data-bind="title"]'); if (i) i.focus(); }, 280);
 }
 function previewHTML(){
-  const others = E.private ? [] : E.assignees.filter(id => id !== B.me.id);
+  const others = E.mode === 'me' ? [] : (E.mode === 'all' ? B.users.map(u => u.id) : E.assignees).filter(id => id !== B.me.id);
   const q = E.question || ('هل أنجزت: ' + (E.title || '…') + '؟');
   const msg = q + (others.length ? '\n' + others.map(id => '⏳ ' + user(id).name).join('   ') : '');
   const ok = E.days.length && toMin(E.end) > toMin(E.start);
@@ -714,11 +726,25 @@ const ACT = {
   disablePush: () => disablePush(),
   logout: () => logout(),
   changePin: () => pinSheet(false),
+  delSheet: () => {
+    $('#sheet').innerHTML = `<div class="sheet-wrap"><div class="sheet-bg" data-act="pin-close"></div><div class="sheet" role="dialog" aria-modal="true">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head"><h2>حذف حسابي</h2><button class="icon-btn" data-act="pin-close" aria-label="إغلاق">✕</button></div>
+      <p class="summary-text" style="margin:0 0 12px">سيُحذف حسابك ومهامك وسجلك نهائياً ولا يمكن التراجع.</p>
+      <div class="field"><label>اكتب رمزك السري للتأكيد</label><input class="inp" id="del-pin" ${PIN_ATTRS} placeholder="••••"></div>
+      <div class="sheet-actions"><button class="btn primary" style="background:var(--no)" data-act="delMe">حذف نهائياً</button></div></div></div>`;
+  },
+  delMe: async () => {
+    const pin = pinOf('#del-pin');
+    if (!/^\d{4}$/.test(pin)) return toast('اكتب رمزك السري', true);
+    const d = await run(() => call('deleteMe', {pin}));
+    if (d && d.deleted) { $('#sheet').innerHTML = ''; TOKEN = ''; B = null; store.set('tawasaw_token', null); store.set(CACHE_KEY, null); saveCfg(''); toast('حُذف حسابك'); showLogin(); }
+  },
   'pin-close': () => { $('#sheet').innerHTML = ''; },
   'pin-save': async () => {
-    const old = $('#pin-old') ? $('#pin-old').value.trim() : '', pin = $('#pin-new').value.trim();
+    const old = pinOf('#pin-old'), pin = pinOf('#pin-new');
     if (!/^\d{4}$/.test(pin)) return toast('الرمز السري ٤ أرقام', true);
-    if (pin !== $('#pin-new2').value.trim()) return toast('الرمزان غير متطابقين', true);
+    if (pin !== pinOf('#pin-new2')) return toast('الرمزان غير متطابقين', true);
     const d = await run(() => call('setPin', {oldPin: old, pin}), 'حُفظ الرمز السري 🔒');
     if (d) $('#sheet').innerHTML = '';
   },
@@ -739,14 +765,16 @@ const ACT = {
     if (k === 'emoji') E._emo = false;
     if (k === 'private' && !E.private && !E.assignees.length) E.assignees = B.users.map(u => u.id);
     renderEditor(); },
+  'e-mode': el => { E.mode = el.dataset.v; if (E.mode === 'pick' && !E.assignees.length) E.assignees = [B.me.id]; renderEditor(); },
   'e-who': el => { const id = el.dataset.id; E.assignees = E.assignees.includes(id) ? E.assignees.filter(x => x !== id) : [...E.assignees, id]; renderEditor(); },
   'e-day': el => { const d = +el.dataset.v; E.days = E.days.includes(d) ? E.days.filter(x => x !== d) : [...E.days, d].sort(); renderEditor(); },
   'e-days': el => { E.days = {all:[...ALL], work:[0,1,2,3,4], mt:[1,4], fri:[5]}[el.dataset.v]; renderEditor(); },
   'e-save': async () => {
     if (!E.title.trim()) return toast('اكتب اسم المهمة', true);
-    if (!E.private && !E.assignees.length) return toast('اختر شخصاً واحداً على الأقل', true);
+    if (E.mode === 'pick' && !E.assignees.length) return toast('اختر شخصاً واحداً على الأقل', true);
     if (!E.days.length || toMin(E.end) <= toMin(E.start)) return toast('راجع الأيام والأوقات', true);
-    const isNew = !E.id, payload = Object.assign({}, E); delete payload._adv; delete payload._emo;
+    const isNew = !E.id, payload = Object.assign({}, E, {private: E.mode === 'me', everyone: E.mode === 'all'});
+    delete payload._adv; delete payload._emo; delete payload.mode;
     const d = await run(() => call('saveTask', payload), isNew ? 'أُضيفت المهمة 🌱' : 'حُفظ ✓');
     if (d) { closeEditor(); if (isNew) { VIEW = 'today'; render(); } }
   },
@@ -783,16 +811,16 @@ function showLogin(mode){
   $('#tab-login').onclick = () => showLogin('login');
   $('#tab-join').onclick = () => showLogin('join');
   const go = async () => {
-    const name = $('#lg-name').value.trim(), pin = $('#lg-pin').value.trim();
+    const name = $('#lg-name').value.trim(), pin = pinOf('#lg-pin');
     if (!name) return toast('اكتب اسمك', true);
-    if (!/^\d{4}$/.test(pin)) return toast('الرمز السري ٤ أرقام', true);
+    if (!/^\d{4}$/.test(pin)) return toast('الرمز السري ٤ أرقام (أرقام فقط)', true);
     $('#lg-go').disabled = true;
     try { TOKEN = (await call(isNew ? 'join' : 'login', {name, pin})).token; store.set('tawasaw_token', TOKEN); splash('<div class="brand">تواصَوا</div><div class="loader"></div>'); start(); }
     catch(e){ toast(e.message, true); $('#lg-go').disabled = false; }
   };
   $('#lg-go').onclick = go;
   $('#lg-pin').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
-  $('#lg-pin').addEventListener('input', e => { if (e.target.value.length === 4 && $('#lg-name').value.trim()) go(); });
+  $('#lg-pin').addEventListener('input', e => { if (/^\d{4}$/.test(digits(e.target.value)) && $('#lg-name').value.trim()) go(); });
 }
 
 /* ===================== البداية ===================== */

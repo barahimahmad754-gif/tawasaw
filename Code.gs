@@ -119,6 +119,17 @@ function handle_(token, action, p) {
       u.pinSalt = rid_(16); u.pinHash = pinHash_(u, p.pin);
       users.push(u);
       writeTable_('Users', users);
+      // أضِف الشخص الجديد تلقائياً إلى المهام الجماعية («الجميع»)
+      const tasks = readTable_('Tasks');
+      let changed = false;
+      tasks.forEach(function (t) {
+        const legacyShared = !t.private && t.everyone === undefined && t.assignees.length === 1 && t.assignees[0] === t.owner;
+        if (t.everyone || legacyShared) {
+          t.everyone = true;
+          if (t.assignees.indexOf(u.id) < 0) { t.assignees.push(u.id); changed = true; }
+        }
+      });
+      if (changed) writeTable_('Tasks', tasks);
       return { token: u.token };
     }
     const me = users.filter(function (u) { return u.token === token; })[0];
@@ -157,15 +168,16 @@ function handle_(token, action, p) {
         writeTable_('Users', users);
         return boot_(me);
       }
+      case 'deleteMe': {
+        if (me.pinHash && me.pinHash !== pinHash_(me, p.pin)) throw new Error('الرمز السري غير صحيح');
+        if (me.admin && users.length > 1) throw new Error('أنت المشرف — لا يمكن حذف حسابك وأصحابك ما زالوا فيه');
+        removeUser_(users, me.id);
+        return { deleted: true };
+      }
       case 'removeUser': {
         if (!me.admin) throw new Error('هذه الصلاحية لصاحب التطبيق فقط');
         if (p.id === me.id) throw new Error('لا يمكنك حذف نفسك');
-        writeTable_('Users', users.filter(function (u) { return u.id !== p.id; }));
-        const tasks = readTable_('Tasks')
-          .filter(function (t) { return t.owner !== p.id; })
-          .map(function (t) { t.assignees = t.assignees.filter(function (a) { return a !== p.id; }); return t; })
-          .filter(function (t) { return t.assignees.length; });
-        writeTable_('Tasks', tasks);
+        removeUser_(users, p.id);
         return boot_(me);
       }
       case 'testNotify': {
@@ -461,8 +473,9 @@ function saveTask_(me, p) {
   const title = String(p.title || '').trim().slice(0, 80);
   if (!title) throw new Error('اكتب عنوان المهمة');
   const isPrivate = !!p.private;
+  const everyone = !isPrivate && !!p.everyone;
   const owner = old ? old.owner : me.id;
-  const assignees = isPrivate ? [owner] : (p.assignees || []).filter(function (id, i, a) {
+  const assignees = isPrivate ? [owner] : everyone ? users.map(function (u) { return u.id; }) : (p.assignees || []).filter(function (id, i, a) {
     return a.indexOf(id) === i && users.some(function (u) { return u.id === id; });
   });
   if (!assignees.length) throw new Error('اختر شخصاً واحداً على الأقل');
@@ -479,6 +492,7 @@ function saveTask_(me, p) {
     link: cleanLink_(p.link),
     emoji: Array.from(String(p.emoji || '🔔')).slice(0, 2).join(''),
     private: isPrivate,
+    everyone: everyone,
     assignees: assignees,
     days: days,
     start: start,
@@ -495,6 +509,16 @@ function saveTask_(me, p) {
   if (old) tasks[tasks.indexOf(old)] = t; else tasks.push(t);
   writeTable_('Tasks', tasks);
   return t;
+}
+
+function removeUser_(users, id) {
+  writeTable_('Users', users.filter(function (u) { return u.id !== id; }));
+  const tasks = readTable_('Tasks')
+    .filter(function (t) { return t.owner !== id; })
+    .map(function (t) { t.assignees = t.assignees.filter(function (a) { return a !== id; }); return t; })
+    .filter(function (t) { return t.assignees.length; });
+  writeTable_('Tasks', tasks);
+  PropertiesService.getScriptProperties().deleteProperty('PQ_' + id);
 }
 
 function findTask_(tasks, id, me, forEdit) {
@@ -614,9 +638,15 @@ function cleanLink_(s) {
   return s;
 }
 function sameName_(a, b) { return String(a).trim().toLowerCase() === String(b).trim().toLowerCase(); }
-function validPin_(pin) { if (!/^\d{4}$/.test(String(pin || ''))) throw new Error('الرمز السري ٤ أرقام'); }
+/** يحوّل الأرقام العربية (١٢٣) والفارسية (۱۲۳) إلى 123 */
+function digits_(s) {
+  return String(s == null ? '' : s).trim()
+    .replace(/[٠-٩]/g, function (d) { return String(d.charCodeAt(0) - 0x660); })
+    .replace(/[۰-۹]/g, function (d) { return String(d.charCodeAt(0) - 0x6F0); });
+}
+function validPin_(pin) { if (!/^\d{4}$/.test(digits_(pin))) throw new Error('الرمز السري ٤ أرقام'); }
 function pinHash_(u, pin) {
-  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, (u.pinSalt || '') + '|' + String(pin || '') + '|' + u.id, Utilities.Charset.UTF_8));
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, (u.pinSalt || '') + '|' + digits_(pin) + '|' + u.id, Utilities.Charset.UTF_8));
 }
 function rid_(n) { return (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').slice(0, n || 12); }
 function esc_(s) {
