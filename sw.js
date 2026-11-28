@@ -1,15 +1,61 @@
-/* تواصَوا — عامل الخلفية: يستقبل الإشعارات ويعرضها ويسجّل «نعم/لا» من الإشعار نفسه */
+/* تواصَوا — عامل الخلفية
+ * ١) يحفظ ملفات التطبيق على الجهاز ليفتح فوراً (وحتى بدون إنترنت)
+ * ٢) يستقبل الإشعارات ويعرضها، ويسجّل «نعم» من الإشعار نفسه
+ */
+const SHELL = 'tawasaw-shell-v3';
 const CFG_CACHE = 'tawasaw-cfg';
+const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
-self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(SHELL).then(c => c.addAll(ASSETS)).catch(() => {}).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', e => {
+  e.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(k => k !== SHELL && k !== CFG_CACHE).map(k => caches.delete(k)));
+    await self.clients.claim();
+  })());
+});
 
+/* الشبكة أولاً للصفحة (لتصل التحديثات)، مع الرجوع للنسخة المحفوظة عند البطء أو انقطاع الإنترنت */
+async function networkFirst(req) {
+  const cache = await caches.open(SHELL);
+  try {
+    const res = await Promise.race([
+      fetch(req),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 3500)),
+    ]);
+    if (res && res.ok) cache.put(req, res.clone());
+    return res;
+  } catch (e) {
+    return (await cache.match(req, { ignoreSearch: true })) || (await cache.match('index.html')) || Response.error();
+  }
+}
+/* المحفوظ أولاً للأيقونات والخطوط، مع تحديثه في الخلفية */
+async function staleWhileRevalidate(req) {
+  const cache = await caches.open(SHELL);
+  const hit = await cache.match(req);
+  const net = fetch(req).then(res => { if (res && (res.ok || res.type === 'opaque')) cache.put(req, res.clone()); return res; }).catch(() => hit);
+  return hit || net;
+}
+self.addEventListener('fetch', e => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin === location.origin) {
+    if (req.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname.endsWith('/')) e.respondWith(networkFirst(req));
+    else if (!url.pathname.endsWith('sw.js')) e.respondWith(staleWhileRevalidate(req));
+  } else if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
+    e.respondWith(staleWhileRevalidate(req));
+  }
+});
+
+/* ===== الإشعارات ===== */
 async function cfg() {
   const c = await caches.open(CFG_CACHE);
   const r = await c.match('/__tawasaw_cfg');
   return r ? r.json() : null;
 }
-
 async function api(action, payload) {
   const c = await cfg();
   if (!c || !c.api || !c.token) throw new Error('no-config');
@@ -43,6 +89,8 @@ self.addEventListener('push', e => e.waitUntil((async () => {
       : n.link ? [{ action: 'yes', title: '✅ نعم' }, { action: 'open', title: '▶️ افتح الرابط' }]
       : [{ action: 'yes', title: '✅ نعم' }, { action: 'no', title: '❌ لا' }],
   })));
+  const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  wins.forEach(w => w.postMessage({ type: 'refresh' }));
 })()));
 
 self.addEventListener('notificationclick', e => {

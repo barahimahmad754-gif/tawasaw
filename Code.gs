@@ -54,18 +54,12 @@ function setup() {
 /* ============================================================
  * ٢) نقطة دخول تطبيق الويب
  * ============================================================ */
-function doGet(e) {
-  const p = (e && e.parameter) || {};
-  if (p.a === 'ans') return answerFromLink_(p);
-  try {
-    const url = ScriptApp.getService().getUrl();
-    if (url && /\/exec$/.test(url)) PropertiesService.getScriptProperties().setProperty('APP_URL', url);
-  } catch (err) { /* تجاهل */ }
-  return HtmlService.createHtmlOutputFromFile('Index')
-    .setTitle(CONFIG.APP_NAME)
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover')
-    .setFaviconUrl('https://fonts.gstatic.com/s/e/notoemoji/latest/1f54c/512.png')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+/** فتح رابط Google مباشرة يحوّل إلى التطبيق على GitHub */
+function doGet() {
+  const url = pageUrl_();
+  return HtmlService.createHtmlOutput('<meta charset="utf-8"><p style="font:18px sans-serif;text-align:center;margin-top:40px">'
+    + '<a href="' + esc_(url) + '" target="_top">افتح تطبيق ' + CONFIG.APP_NAME + '</a></p>'
+    + '<script>top.location.href=' + JSON.stringify(url) + '</script>').setTitle(CONFIG.APP_NAME);
 }
 
 /** واجهة GitHub Pages تتصل من هنا (POST بنص JSON) */
@@ -94,8 +88,10 @@ function handle_(token, action, p) {
     const ready = !!PropertiesService.getScriptProperties().getProperty('SHEET_ID');
     return { ready: ready, initialized: ready ? readTable_('Users').length > 0 : false, appName: CONFIG.APP_NAME };
   }
+  // القراءة لا تحتاج قفلاً (أسرع)، والكتابة فقط تنتظر دورها
+  const needLock = !/^(boot|login)$/.test(action);
   const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  if (needLock) lock.waitLock(20000);
   try {
     const users = readTable_('Users');
     // الدخول: الاسم + رمز سري من ٤ أرقام (لا تُعرض قائمة الأسماء لأحد)
@@ -161,13 +157,6 @@ function handle_(token, action, p) {
         writeTable_('Users', users);
         return boot_(me);
       }
-      case 'addUser': {
-        if (!me.admin) throw new Error('هذه الصلاحية لصاحب التطبيق فقط');
-        if (users.length >= 20) throw new Error('وصلت للحد الأعلى من الأعضاء');
-        users.push(newUser_(cleanName_(p.name), false, users.length));
-        writeTable_('Users', users);
-        return boot_(me);
-      }
       case 'removeUser': {
         if (!me.admin) throw new Error('هذه الصلاحية لصاحب التطبيق فقط');
         if (p.id === me.id) throw new Error('لا يمكنك حذف نفسك');
@@ -229,7 +218,7 @@ function handle_(token, action, p) {
       default: throw new Error('إجراء غير معروف');
     }
   } finally {
-    lock.releaseLock();
+    if (needLock) lock.releaseLock();
   }
 }
 
@@ -462,32 +451,6 @@ function notifyPartners_(t, me, value) {
   });
 }
 
-function answerFromLink_(p) {
-  let ok = false, title = '', sub = '', link = '';
-  const lock = LockService.getScriptLock();
-  try {
-    lock.waitLock(20000);
-    const me = readTable_('Users').filter(function (u) { return u.token === String(p.u || ''); })[0];
-    if (!me) throw new Error('الرابط غير صالح');
-    const r = answerCore_(me, { taskId: String(p.t || ''), value: String(p.v || '') });
-    ok = true;
-    link = appLink_(me);
-    title = r.value === 'yes' ? 'سُجّل: نعم ✅' : 'سُجّل: لا';
-    sub = r.task.emoji + ' ' + r.task.title + (r.value === 'yes' ? ' — بارك الله فيك' : ' — لعل غداً أفضل بإذن الله');
-  } catch (e) {
-    title = 'تعذّر التسجيل'; sub = String(e.message || e);
-  } finally {
-    try { lock.releaseLock(); } catch (e2) { /* */ }
-  }
-  const html = '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-    + '<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f5e56;color:#fff;font:18px system-ui,sans-serif;text-align:center}'
-    + 'div{padding:32px}h1{font-size:28px;margin:0 0 8px}p{opacity:.85}a{color:#f3d38b}</style></head><body><div>'
-    + '<div style="font-size:56px">' + (ok ? '🌿' : '⚠️') + '</div><h1>' + esc_(title) + '</h1><p>' + esc_(sub) + '</p>'
-    + (ok ? '<p><a href="' + esc_(link) + '" target="_top">فتح التطبيق</a></p>' : '')
-    + '</div></body></html>';
-  return HtmlService.createHtmlOutput(html).setTitle(CONFIG.APP_NAME).addMetaTag('viewport', 'width=device-width, initial-scale=1');
-}
-
 /* ============================================================
  * ٥) المهام
  * ============================================================ */
@@ -621,7 +584,6 @@ function execUrl_() {
 }
 /** رابط الواجهة التي يفتحها المستخدم */
 function pageUrl_() { return CONFIG.PAGE_URL || execUrl_(); }
-function appLink_(u) { return pageUrl_() + '?u=' + encodeURIComponent(u.token); }
 function now_() {
   const d = new Date();
   const f = function (p) { return Utilities.formatDate(d, CONFIG.TZ, p); };
