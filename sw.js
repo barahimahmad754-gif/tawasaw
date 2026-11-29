@@ -2,12 +2,12 @@
  * ١) يحفظ ملفات التطبيق على الجهاز ليفتح فوراً (وحتى بدون إنترنت)
  * ٢) يستقبل الإشعارات ويعرضها، ويسجّل «نعم» من الإشعار نفسه
  */
-const SHELL = 'tawasaw-shell-v3';
+const SHELL = 'tawasaw-shell-v4';
 const CFG_CACHE = 'tawasaw-cfg';
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(SHELL).then(c => c.addAll(ASSETS)).catch(() => {}).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(SHELL).then(c => c.addAll(ASSETS.map(a => new Request(a, { cache: 'reload' })))).catch(() => {}).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
@@ -22,8 +22,8 @@ async function networkFirst(req) {
   const cache = await caches.open(SHELL);
   try {
     const res = await Promise.race([
-      fetch(req),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 3500)),
+      fetch(req, { cache: 'no-cache' }),   // تجاوز ذاكرة المتصفح: يجلب أحدث نسخة دائماً
+      new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 6000)),
     ]);
     if (res && res.ok) cache.put(req, res.clone());
     return res;

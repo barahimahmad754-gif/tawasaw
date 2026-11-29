@@ -230,6 +230,7 @@ input[type=time]::-webkit-date-and-time-value{text-align:center}
 const API_URL = 'https://script.google.com/macros/s/AKfycby2zsP42IgnqD-mVc5RQ3QBupvbn52DLl2cHbn3by-v-D5OS59VXj1sQExTmG9gXJ4/exec';
 const IN_GAS = !!(window.google && google.script && google.script.run);
 const CACHE_KEY = 'tawasaw_boot_v2';
+const APP_VERSION = '٢٩ نوفمبر — أسبوعية';
 
 const DAY_FULL = ['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 const DAY_SHORT = ['ح','ن','ث','ر','خ','ج','س'];
@@ -572,6 +573,7 @@ function viewSettings(){
     <button class="btn ghost block" data-act="changePin">🔒 ${me.hasPin ? 'تغيير الرمز السري' : 'ضع رمزاً سرياً'}</button>
     <button class="btn ghost block danger" style="margin-top:10px" data-act="logout">🚪 تسجيل الخروج من هذا الجهاز</button>
     <button class="btn block" style="margin-top:6px;font-size:13.5px;color:var(--muted);font-weight:500" data-act="delSheet">حذف حسابي نهائياً</button>
+    <p class="hint" style="text-align:center">الإصدار ${APP_VERSION}</p>
   </div>`;
 }
 
@@ -580,7 +582,7 @@ const IS_IOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platf
 const IS_STANDALONE = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
 const SW_OK = !IN_GAS && 'serviceWorker' in navigator;
 const PUSH_OK = SW_OK && 'PushManager' in window && 'Notification' in window;
-const swReg = () => navigator.serviceWorker.register('sw.js');
+const swReg = () => navigator.serviceWorker.register('sw.js', {updateViaCache: 'none'});
 function b64ToBytes(s){ s = s.replace(/-/g,'+').replace(/_/g,'/'); s += '='.repeat((4 - s.length % 4) % 4); return Uint8Array.from(atob(s), c => c.charCodeAt(0)); }
 async function saveCfg(token){
   if (!SW_OK) return;
@@ -914,7 +916,13 @@ async function start(){
     setInterval(() => { if (B && !E && VIEW === 'today' && document.visibilityState === 'visible') render(); }, 60000);
   }
 }
-if (SW_OK) swReg().catch(() => {});
+/* تحديث تلقائي: عند نزول نسخة جديدة يُعاد تحميل التطبيق مرة واحدة */
+if (SW_OK) {
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded && !E) { reloaded = true; location.reload(); } });
+  swReg().then(r => { r.update().catch(() => {}); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') r.update().catch(() => {}); }); }).catch(() => {});
+}
 start();
 </script>
 </body>
