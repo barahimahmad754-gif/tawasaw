@@ -230,7 +230,7 @@ input[type=time]::-webkit-date-and-time-value{text-align:center}
 const API_URL = 'https://script.google.com/macros/s/AKfycby2zsP42IgnqD-mVc5RQ3QBupvbn52DLl2cHbn3by-v-D5OS59VXj1sQExTmG9gXJ4/exec';
 const IN_GAS = !!(window.google && google.script && google.script.run);
 const CACHE_KEY = 'tawasaw_boot_v2';
-const APP_VERSION = '٢٩ نوفمبر — تواريخ وتجربة الإشعار';
+const APP_VERSION = '٢٩ نوفمبر — الوتر بعد منتصف الليل';
 
 const DAY_FULL = ['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 const DAY_SHORT = ['ح','ن','ث','ر','خ','ج','س'];
@@ -246,7 +246,7 @@ const PRESETS = [
   {emoji:'📖',title:'الورد اليومي',question:'هل قرأت وردك من القرآن اليوم؟',start:'06:00',end:'22:00',interval:120},
   {emoji:'🎧',title:'سماع محاضرة',question:'هل سمعت محاضرة هذا الأسبوع؟',start:'16:00',end:'22:00',interval:180,weekly:true},
   {emoji:'☀️',title:'صلاة الضحى',question:'هل صلّيت الضحى؟',start:'07:00',end:'11:30',interval:60},
-  {emoji:'🤲',title:'صلاة الوتر',question:'هل أوترت الليلة؟',start:'20:30',end:'23:30',interval:60},
+  {emoji:'🤲',title:'صلاة الوتر',question:'هل أوترت الليلة؟',start:'20:30',end:'05:00',interval:60},
   {emoji:'🍽️',title:'صيام الإثنين والخميس',question:'هل أنت صائم اليوم؟',start:'05:00',end:'11:00',interval:120,days:[1,4]},
 ];
 const QUOTES = [
@@ -330,10 +330,14 @@ function refresh(){
 }
 const user = id => B.users.find(u => u.id === id) || {id, name:'عضو محذوف', color:'#888'};
 const weekStart = d => addDays(d, -dowOf(d)); // الأسبوع يبدأ الأحد
-const keyDay = (t, d) => t.weekly ? weekStart(d || B.today) : (d || B.today);
+const overnight = t => !t.weekly && toMin(t.end) < toMin(t.start);
+/** يوم المهمة الفعلي: نافذة الليل (مثل الوتر ٨:٣٠ م ← ٥ ص) تتبع مساء اليوم الذي بدأت فيه */
+const taskDate = t => overnight(t) && nowMins() <= toMin(t.end) ? addDays(B.today, -1) : B.today;
+const keyDay = (t, d) => t.weekly ? weekStart(d || taskDate(t)) : (d || taskDate(t));
+const notifOf = t => { const n = B.notif[t.id + '|' + B.me.id]; return n && (!n.d || n.d === taskDate(t)) ? n : null; };
 const val = (t, uid, d) => R[keyDay(t, d) + '|' + t.id + '|' + uid] || '';
 const inRange = (t, d) => (!t.from || d >= t.from) && (!t.until || d <= t.until);
-const isToday = t => t.active !== false && t.days.includes(B.dow) && inRange(t, B.today);
+const isToday = t => { const d = taskDate(t); return t.active !== false && t.days.includes(dowOf(d)) && inRange(t, d); };
 const startOf = t => { const c = dateIn(B.tz, t.created || 0); return t.from && t.from > c ? t.from : c; };
 function fmtDate(d){ try { return new Intl.DateTimeFormat('ar-SA-u-ca-gregory', {weekday:'long', day:'numeric', month:'long', timeZone:'UTC'}).format(new Date(d + 'T12:00:00Z')); } catch(e){ return d; } }
 const nextSunday = () => addDays(B.today, 7 - dowOf(B.today));
@@ -435,10 +439,11 @@ function bannerHTML(){
 function nextText(t){
   const mins = nowMins(), s = toMin(t.start), e = toMin(t.end);
   if (B.me.paused) return '⏸️ الإشعارات موقوفة';
-  if ((B.notif[t.id + '|' + B.me.id] || {}).z) return '🔕 لا تذكير اليوم — يعود غداً';
-  if (mins < s) return '🔔 يبدأ التذكير ' + fmtTime(t.start);
-  if (mins > e) return 'انتهى وقت التذكير';
-  const n = B.notif[t.id + '|' + B.me.id];
+  const n = notifOf(t);
+  if (n && n.z) return '🔕 لا تذكير اليوم — يعود غداً';
+  if (t.weekly) return n && n.c ? '🔔 ذكّرك اليوم — وغداً ' + fmtTime(t.start) + ' حتى تتمها' : '🔔 يذكّرك ' + fmtTime(t.start);
+  const inWin = overnight(t) ? (mins >= s || mins <= e) : (mins >= s && mins <= e);
+  if (!inWin) return mins < s ? '🔔 يبدأ التذكير ' + fmtTime(t.start) : 'انتهى وقت التذكير';
   if (n && t.interval === 0 && n.c) return '⏰ حتى ' + fmtTime(t.end);
   if (n && t.maxPerDay && n.c >= t.maxPerDay) return '⏰ حتى ' + fmtTime(t.end);
   if (n && n.l) { const left = (n.l + t.interval * 60000 - Date.now()) / 60000; return left > 1 ? '🔔 التالي بعد ' + fmtDur(left) : '🔔 التالي قريباً'; }
@@ -669,9 +674,11 @@ function renderEditor(first){
     <div class="field"><label>${E.weekly ? 'الأيام التي يصلك فيها التذكير' : 'الأيام'}</label>
       <div class="days">${ALL.map(d => `<button class="day ${E.days.includes(d) ? 'on' : ''}" data-act="e-day" data-v="${d}" aria-label="${DAY_FULL[d]}">${DAY_SHORT[d]}</button>`).join('')}</div>
       <div class="quick"><button data-act="e-days" data-v="all">كل يوم</button><button data-act="e-days" data-v="work">الأحد–الخميس</button><button data-act="e-days" data-v="mt">إثنين وخميس</button><button data-act="e-days" data-v="fri">الجمعة</button></div></div>
-    <div class="row2">
+    ${E.weekly ? `<div class="field"><label>ذكّرني يومياً الساعة</label><input class="inp" type="time" data-bind="start" value="${esc(E.start)}">
+      <p class="hint">تذكير واحد في اليوم بهذا الوقت حتى تتمها.</p></div>` : `<div class="row2">
       <div class="field"><label>ذكّرني من</label><input class="inp" type="time" data-bind="start" value="${esc(E.start)}"></div>
       <div class="field"><label>إلى</label><input class="inp" type="time" data-bind="end" value="${esc(E.end)}"></div></div>
+      ${toMin(E.end) < toMin(E.start) ? `<p class="hint" style="margin-top:-6px">🌙 يمتد بعد منتصف الليل حتى ${fmtTime(E.end)} صباح اليوم التالي، ويُحسب لليلة نفسها.</p>` : ''}`}
     <div class="field"><label>متى تبدأ؟</label>
       <div class="chips">
         <button class="chip ${!E.from || E.from <= B.today ? 'on' : ''}" data-act="e-from" data-v="now">من اليوم</button>
@@ -682,8 +689,8 @@ function renderEditor(first){
       ${E._pickFrom ? `<input class="inp" type="date" data-bind="from" value="${esc(E.from || B.today)}" min="${B.today}" style="margin-top:8px">` : ''}
       <div class="row2" style="margin-top:8px;align-items:center"><label class="muted" style="font-size:13.5px">تنتهي في (اختياري)</label><input class="inp" type="date" data-bind="until" value="${esc(E.until || '')}" min="${esc(E.from || B.today)}"></div>
       ${E.from && E.from > B.today ? `<p class="hint">⏳ تظهر المهمة ويبدأ تذكيرها ${esc(fmtDate(E.from))}</p>` : ''}</div>
-    <div class="field"><label>كرّر التذكير حتى أجيب</label>
-      <div class="chips">${INTERVALS.map(([v, l]) => `<button class="chip ${E.interval === v ? 'on' : ''}" data-act="e-set" data-k="interval" data-v="${v}">${l}</button>`).join('')}</div></div>
+    ${E.weekly ? '' : `<div class="field"><label>كرّر التذكير حتى أجيب</label>
+      <div class="chips">${INTERVALS.map(([v, l]) => `<button class="chip ${E.interval === v ? 'on' : ''}" data-act="e-set" data-k="interval" data-v="${v}">${l}</button>`).join('')}</div></div>`}
     <button class="adv-toggle" data-act="e-adv"><span>خيارات متقدمة</span><span>${E._adv ? '▴' : '▾'}</span></button>
     ${E._adv ? `
       <div class="field"><label>نص السؤال في الإشعار</label><input class="inp" data-bind="question" value="${esc(E.question)}" maxlength="200" placeholder="هل أنجزت: ${esc(E.title || '…')}؟"></div>
@@ -707,11 +714,13 @@ function previewHTML(){
   const others = E.mode === 'me' ? [] : (E.mode === 'all' ? B.users.map(u => u.id) : E.assignees).filter(id => id !== B.me.id);
   const q = E.question || ('هل أنجزت: ' + (E.title || '…') + '؟');
   const msg = q + (others.length ? '\n' + others.map(id => '⏳ ' + user(id).name).join('   ') : '');
-  const ok = E.days.length && toMin(E.end) > toMin(E.start);
+  const ok = E.days.length && (E.weekly || toMin(E.end) !== toMin(E.start));
   const rep = E.interval ? `${intervalText(E.interval)} حتى تجيب` : 'مرة واحدة';
   return `<div class="pv"><div class="pv-top"><img src="icon-192.png" alt="">تواصَوا · الآن</div><b>${esc(E.emoji)} ${esc(E.title || 'اسم المهمة')}</b><p>${esc(msg)}</p>
       <div class="pv-acts"><span>✅ نعم</span><span>${safeLink(E.link) || (E.link && /\./.test(E.link)) ? '▶️ افتح الرابط' : '❌ لا'}</span></div></div>
-    <p class="summary-text">${ok ? `${E.weekly ? 'مرة في الأسبوع · تذكير ' : '📅 '}${daysText(E.days)} · من ${fmtTime(E.start)} إلى ${fmtTime(E.end)} · ${rep}` : '⚠️ اختر يوماً واحداً على الأقل، واجعل النهاية بعد البداية'}</p>`;
+    <p class="summary-text">${!ok ? '⚠️ اختر يوماً واحداً على الأقل، ولا تجعل البداية والنهاية نفس الوقت'
+      : E.weekly ? `📅 مرة في الأسبوع · تذكير ${fmtTime(E.start)} (${daysText(E.days)}) حتى تتمها`
+      : `📅 ${daysText(E.days)} · من ${fmtTime(E.start)} إلى ${fmtTime(E.end)}${toMin(E.end) < toMin(E.start) ? ' (بعد منتصف الليل)' : ''} · ${rep}`}</p>`;
 }
 function closeEditor(){ E = null; $('#sheet').innerHTML = ''; if (bg.stale) { bg.stale = false; refresh(); } }
 
@@ -837,8 +846,8 @@ const ACT = {
     E.from = v === 'now' ? '' : v === 'week' ? nextSunday() : v === 'month' ? nextMonth() : (E.from || B.today);
     if (E.until && E.from && E.until < E.from) E.until = ''; renderEditor(); },
   testTask: () => { const id = E.id; run(() => call('testTask', {taskId: id}), 'أُرسل — يصلك خلال ثوانٍ 📱'); },
-  snooze: el => { const k = el.dataset.id + '|' + B.me.id; B.notif[k] = Object.assign({c:0, l:0}, B.notif[k], {z:1}); haptic(); render(); toast('حسناً، نذكّرك غداً 🤍'); bg('snooze', {taskId: el.dataset.id}); },
-  'e-weekly': el => { E.weekly = el.dataset.v === '1'; renderEditor(); },
+  snooze: el => { const k = el.dataset.id + '|' + B.me.id, tk = B.tasks.find(x => x.id === el.dataset.id); B.notif[k] = {c:0, l:0, z:1, d: tk ? taskDate(tk) : B.today}; haptic(); render(); toast('حسناً، نذكّرك غداً 🤍'); bg('snooze', {taskId: el.dataset.id}); },
+  'e-weekly': el => { E.weekly = el.dataset.v === '1'; if (E.weekly) { if (E.start < '12:00') E.start = '20:00'; E.interval = 0; } else if (!E.interval) { E.interval = 60; E.end = '22:00'; } renderEditor(); },
   'e-mode': el => { E.mode = el.dataset.v; if (E.mode === 'pick' && !E.assignees.length) E.assignees = [B.me.id]; renderEditor(); },
   'e-who': el => { const id = el.dataset.id; E.assignees = E.assignees.includes(id) ? E.assignees.filter(x => x !== id) : [...E.assignees, id]; renderEditor(); },
   'e-day': el => { const d = +el.dataset.v; E.days = E.days.includes(d) ? E.days.filter(x => x !== d) : [...E.days, d].sort(); renderEditor(); },
@@ -846,7 +855,8 @@ const ACT = {
   'e-save': async () => {
     if (!E.title.trim()) return toast('اكتب اسم المهمة', true);
     if (E.mode === 'pick' && !E.assignees.length) return toast('اختر شخصاً واحداً على الأقل', true);
-    if (!E.days.length || toMin(E.end) <= toMin(E.start)) return toast('راجع الأيام والأوقات', true);
+    if (!E.days.length || (!E.weekly && toMin(E.end) === toMin(E.start))) return toast('راجع الأيام والأوقات', true);
+    if (E.weekly) { E.end = '23:59'; E.interval = 0; }
     const isNew = !E.id, payload = Object.assign({}, E, {private: E.mode === 'me', everyone: E.mode === 'all'});
     delete payload._adv; delete payload._emo; delete payload.mode; delete payload._pickFrom;
     const old = isNew ? null : B.tasks.find(t => t.id === E.id);

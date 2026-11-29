@@ -215,7 +215,7 @@ function handle_(token, action, p) {
         if (!(me.subs || []).length) throw new Error('فعّل الإشعارات على جهازك أولاً من الإعدادات');
         const tasks = readTable_('Tasks');
         const t = findTask_(tasks, p.taskId, me, false);
-        const msg = reminderMsg_(t, me, 0, users, answeredMap_(tasks, now_().date));
+        const msg = reminderMsg_(t, me, 0, users, answeredMap_(tasks, now_()));
         msg.title = '🔔 تجربة: ' + msg.title;
         if (!push_(me, msg)) throw new Error('تعذّر إرسال الإشعار — جرّب إعادة تفعيل الإشعارات');
         return { sent: true };
@@ -226,10 +226,10 @@ function handle_(token, action, p) {
         const t = findTask_(tasks, p.taskId, me, false);
         const n = now_();
         const props = PropertiesService.getScriptProperties();
-        let state = JSON.parse(props.getProperty('NOTIFY_STATE') || '{}');
-        if (state.date !== n.date) state = { date: n.date, m: {} };
-        const key = t.id + '|' + me.id;
-        state.m[key] = Object.assign(state.m[key] || { c: 0, l: 0 }, { z: 1 });
+        const state = loadState_(n);
+        const key = t.id + '|' + me.id, td = taskNow_(t, n).date;
+        const cur = state.m[key] && state.m[key].d === td ? state.m[key] : { c: 0, l: 0 };
+        state.m[key] = Object.assign(cur, { z: 1, d: td });
         props.setProperty('NOTIFY_STATE', JSON.stringify(state));
         return boot_(me);
       }
@@ -268,22 +268,23 @@ function tick() {
     if (!tasks.length) return;
     const n = now_();
     const props = PropertiesService.getScriptProperties();
-    let state = JSON.parse(props.getProperty('NOTIFY_STATE') || '{}');
-    if (state.date !== n.date) state = { date: n.date, m: {} };
-
-    const answered = answeredMap_(tasks, n.date);
+    const state = loadState_(n);
+    const answered = answeredMap_(tasks, n);
     const toPush = {};
 
-    tasks.forEach(function (t) {
-      if (t.days.indexOf(n.dow) < 0) return;
-      if ((t.from && n.date < t.from) || (t.until && n.date > t.until)) return;
-      if (n.mins < toMin_(t.start) || n.mins > toMin_(t.end)) return;
+    tasks.forEach(function (t0) {
+      // الأسبوعية: تذكير واحد يومياً عند وقتها حتى تُنجز
+      const t = t0.weekly ? Object.assign({}, t0, { end: '23:59', interval: 0 }) : t0;
+      if (!inWindow_(t, n.mins)) return;
+      const td = taskNow_(t, n);   // نوافذ الليل (مثل الوتر) تُحسب لليوم الذي بدأت فيه
+      if (t.days.indexOf(td.dow) < 0) return;
+      if ((t.from && td.date < t.from) || (t.until && td.date > t.until)) return;
       t.assignees.forEach(function (uid) {
         const u = users.filter(function (x) { return x.id === uid; })[0];
         if (!u || u.paused || inQuiet_(u, n.mins)) return;
         const key = t.id + '|' + uid;
         if (answered[key]) return;
-        const s = state.m[key] || { c: 0, l: 0 };
+        const s = state.m[key] && state.m[key].d === td.date ? state.m[key] : { c: 0, l: 0, d: td.date };
         if (s.z) return;
         if (t.interval === 0 && s.c >= 1) return;
         if (t.maxPerDay && s.c >= t.maxPerDay) return;
@@ -463,11 +464,11 @@ function answerCore_(me, p) {
   if (t.assignees.indexOf(me.id) < 0) throw new Error('هذه المهمة ليست لك');
   const value = p.value === 'yes' || p.value === 'no' ? p.value : '';
   const n = now_();
-  const day = p.date && /^\d{4}-\d{2}-\d{2}$/.test(p.date) && p.date <= n.date && p.date >= addDays_(n.date, -2) ? p.date : n.date;
+  const day = p.date && /^\d{4}-\d{2}-\d{2}$/.test(p.date) && p.date <= n.date && p.date >= addDays_(n.date, -2) ? p.date : taskNow_(t, n).date;
   const date = keyDate_(t, day);
   const prev = readResponses_(date).filter(function (r) { return r.date === date && r.taskId === t.id && r.userId === me.id; })[0];
   setResponse_(date, t.id, me.id, value, prev);
-  if (date === keyDate_(t, n.date) && value && (!prev || prev.value !== value)) notifyPartners_(t, me, value);
+  if (date === keyDate_(t, taskNow_(t, n).date) && value && (!prev || prev.value !== value)) notifyPartners_(t, me, value);
   return { task: t, value: value, date: date };
 }
 
@@ -480,7 +481,7 @@ function notifyPartners_(t, me, value) {
   Object.keys(ids).forEach(function (id) {
     const u = users.filter(function (x) { return x.id === id; })[0];
     if (!u || u.paused || inQuiet_(u, mins)) return;
-    const kd = keyDate_(t, now_().date);
+    const kd = keyDate_(t, taskNow_(t, now_()).date);
     const own = t.assignees.indexOf(u.id) >= 0 && !readResponses_(kd).some(function (r) { return r.date === kd && r.taskId === t.id && r.userId === u.id; });
     push_(u, value === 'yes'
       ? { title: '✅ ' + me.name + ' أنجز', body: t.emoji + ' ' + t.title + '\nبارك الله فيه' + (own ? ' — وأنت؟ 💪' : ''), priority: 2, taskId: own ? t.id : '', tag: 'p-' + t.id + '-' + me.id }
@@ -506,11 +507,11 @@ function saveTask_(me, p) {
   if (!assignees.length) throw new Error('اختر شخصاً واحداً على الأقل');
   const days = (p.days || []).map(Number).filter(function (d, i, a) { return d >= 0 && d <= 6 && a.indexOf(d) === i; }).sort();
   if (!days.length) throw new Error('اختر يوماً واحداً على الأقل');
-  const start = validTime_(p.start, '05:00'), end = validTime_(p.end, '22:00');
+  const start = validTime_(p.start, '05:00'), end = p.weekly ? '23:59' : validTime_(p.end, '22:00');
   const from = validDate_(p.from), until = validDate_(p.until);
   if (from && until && until < from) throw new Error('تاريخ النهاية قبل تاريخ البداية');
-  if (toMin_(end) <= toMin_(start)) throw new Error('وقت النهاية يجب أن يكون بعد وقت البداية');
-  const interval = INTERVALS.indexOf(Number(p.interval)) >= 0 ? Number(p.interval) : 60;
+  if (toMin_(end) === toMin_(start)) throw new Error('وقت البداية والنهاية متساويان');
+  const interval = p.weekly ? 0 : INTERVALS.indexOf(Number(p.interval)) >= 0 ? Number(p.interval) : 60;
   const t = {
     id: old ? old.id : 't' + rid_(10),
     owner: owner,
@@ -571,7 +572,7 @@ function boot_(me) {
     .map(function (r) { return [r.date, r.taskId, r.userId, r.value]; });
   const state = JSON.parse(PropertiesService.getScriptProperties().getProperty('NOTIFY_STATE') || '{}');
   const notif = {};
-  if (state.date === n.date) Object.keys(state.m).forEach(function (k) { if (ids[k.split('|')[0]]) notif[k] = state.m[k]; });
+  Object.keys(state.m || {}).forEach(function (k) { if (ids[k.split('|')[0]] && state.m[k].d) notif[k] = state.m[k]; });
   return {
     appName: CONFIG.APP_NAME, tz: CONFIG.TZ, tick: CONFIG.TICK_MINUTES,
     appUrl: pageUrl_(), today: n.date, dow: n.dow, mins: n.mins, serverNow: n.d.getTime(),
@@ -653,13 +654,32 @@ function weekStart_(dateStr) {
 }
 function keyDate_(t, dateStr) { return t.weekly ? weekStart_(dateStr) : dateStr; }
 /** إجابات «الفترة الحالية» لكل مهمة: اليوم للمهام اليومية، والأسبوع للأسبوعية */
-function answeredMap_(tasks, today) {
+/** اليوم الفعلي للمهمة: نافذة تمتد بعد منتصف الليل (٨:٣٠ م ← ٥ ص) تتبع مساء اليوم الذي بدأت فيه */
+function taskNow_(t, n) {
+  const s = toMin_(t.start), e = toMin_(t.end);
+  if (e < s && n.mins <= e) return { date: addDays_(n.date, -1), dow: (n.dow + 6) % 7 };
+  return { date: n.date, dow: n.dow };
+}
+function inWindow_(t, mins) {
+  const s = toMin_(t.start), e = toMin_(t.end);
+  return e >= s ? (mins >= s && mins <= e) : (mins >= s || mins <= e);
+}
+/** حالة التذكيرات لكل مهمة/شخص مربوطة بيوم المهمة (d)، وتُحذف القديمة */
+function loadState_(n) {
+  let st = JSON.parse(PropertiesService.getScriptProperties().getProperty('NOTIFY_STATE') || '{}');
+  if (!st.m) st = { m: {} };
+  const yest = addDays_(n.date, -1);
+  Object.keys(st.m).forEach(function (k) { if (!st.m[k].d || st.m[k].d < yest) delete st.m[k]; });
+  delete st.date;
+  return st;
+}
+function answeredMap_(tasks, n) {
   const byId = {};
   tasks.forEach(function (t) { byId[t.id] = t; });
   const out = {};
-  readResponses_(weekStart_(today)).forEach(function (r) {
+  readResponses_(weekStart_(addDays_(n.date, -1))).forEach(function (r) {
     const t = byId[r.taskId];
-    if (t && r.date === keyDate_(t, today)) out[r.taskId + '|' + r.userId] = r.value;
+    if (t && r.date === keyDate_(t, taskNow_(t, n).date)) out[r.taskId + '|' + r.userId] = r.value;
   });
   return out;
 }
