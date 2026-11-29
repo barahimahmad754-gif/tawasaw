@@ -31,7 +31,7 @@
   --yes:#4ade80; --yes-bg:#123222; --no:#fb7185; --no-bg:#3b1820; --wait:#facc15; --shadow:none;
 }}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans Arabic",system-ui,sans-serif;font-size:16px;line-height:1.55;-webkit-text-size-adjust:100%}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans Arabic",system-ui,sans-serif;font-size:16px;line-height:1.55;-webkit-text-size-adjust:100%;overflow-x:hidden}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer;border:0;background:none;padding:0}
 a{color:inherit}
@@ -80,8 +80,9 @@ a{color:inherit}
 .answer{display:grid;grid-template-columns:1.6fr 1fr;gap:10px;margin-top:12px}
 .btn-ans{padding:13px;border-radius:16px;font-weight:700;font-size:16px;border:2px solid var(--line);background:var(--card);transition:transform .1s,background .15s}
 .btn-ans:active{transform:scale(.96)}
-.btn-ans.yes{background:var(--yes-bg);border-color:transparent;color:var(--yes)}
+.btn-ans.yes{color:var(--yes)}
 .btn-ans.no{color:var(--muted)}
+@media (hover:hover){.btn-ans.yes:hover{border-color:var(--yes)}.btn-ans.no:hover{border-color:var(--no);color:var(--no)}}
 .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;font-size:13px;color:var(--muted);flex-wrap:wrap}
 .pchips{display:flex;gap:6px;flex-wrap:wrap}
 .pchip{display:inline-flex;align-items:center;gap:5px;padding:3px 9px 3px 4px;border-radius:999px;background:var(--soft);font-size:12.5px;font-weight:600}
@@ -130,11 +131,14 @@ a{color:inherit}
 /* forms */
 .field{margin-bottom:14px}
 .field>label{display:block;font-weight:600;font-size:13.5px;margin-bottom:6px;color:var(--muted)}
-.inp{width:100%;padding:12px 14px;border-radius:14px;border:1.5px solid var(--line);background:var(--card);outline:none;transition:border .15s}
+.inp{width:100%;min-width:0;max-width:100%;padding:12px 14px;border-radius:14px;border:1.5px solid var(--line);background:var(--card);outline:none;transition:border .15s}
 .inp:focus{border-color:var(--brand-2)}
 .title-inp{display:flex;gap:8px;align-items:stretch}
 .title-inp .emo{height:auto;width:52px;font-size:26px;border:1.5px solid var(--line)}
-.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.row2>*{min-width:0}
+input[type=time]{-webkit-appearance:none;appearance:none;display:block;min-height:48px;text-align:center}
+input[type=time]::-webkit-date-and-time-value{text-align:center}
 .seg{display:flex;background:var(--soft);padding:4px;border-radius:14px;gap:4px}
 .seg button{flex:1;padding:9px 6px;border-radius:11px;font-size:14px;font-weight:600;color:var(--muted)}
 .seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.08)}
@@ -172,7 +176,7 @@ a{color:inherit}
 /* sheet */
 .sheet-wrap{position:fixed;inset:0;z-index:50;display:flex;align-items:flex-end;justify-content:center}
 .sheet-bg{position:absolute;inset:0;background:rgba(5,15,13,.5);animation:fade .2s}
-.sheet{position:relative;background:var(--bg);width:100%;max-width:560px;max-height:92vh;overflow-y:auto;border-radius:26px 26px 0 0;padding:8px 18px calc(18px + var(--safe-b));animation:up .26s cubic-bezier(.2,.9,.3,1);overscroll-behavior:contain}
+.sheet{position:relative;background:var(--bg);width:100%;max-width:560px;max-height:92vh;overflow-y:auto;overflow-x:hidden;touch-action:pan-y;border-radius:26px 26px 0 0;padding:8px 18px calc(18px + var(--safe-b));animation:up .26s cubic-bezier(.2,.9,.3,1);overscroll-behavior:contain}
 .sheet-grip{width:44px;height:5px;border-radius:9px;background:var(--line);margin:0 auto 8px}
 .sheet-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
 .sheet-head h2{margin:0;font-size:18px}
@@ -329,7 +333,8 @@ const isToday = t => t.active !== false && t.days.includes(B.dow);
 const canEdit = t => t.owner === B.me.id || (B.me.admin && !t.private);
 const safeLink = u => /^https?:\/\/[^\s<>"']+$/i.test(String(u || '')) ? u : '';
 const myToday = () => B.tasks.filter(t => isToday(t) && t.assignees.includes(B.me.id));
-function avatar(u, sm){ return `<div class="avatar${sm?' sm':''}" style="background:${esc(u.color||'#0f766e')}">${esc(Array.from(u.name||'?')[0])}</div>`; }
+function avatar(u, sm){ return `<div class="avatar${sm?' sm':''}" style="background:${esc(u.color||'#0f766e')}">${esc(initial(u.name))}</div>`; }
+const initial = n => { const c = Array.from(String(n || '?').trim())[0] || '?'; return /[أإآٱ]/.test(c) ? 'ا' : c; };
 
 function streak(t, uid){
   const created = dateIn(B.tz, t.created || 0);
@@ -430,8 +435,8 @@ function taskCard(t){
     </div>
     ${link ? `<a class="link-btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">▶️ افتح الرابط</a>` : ''}
     <div class="answer">
-      <button class="btn-ans yes" data-act="ans" data-id="${t.id}" data-v="yes">✅ نعم</button>
-      <button class="btn-ans no" data-act="ans" data-id="${t.id}" data-v="no">لا</button>
+      <button class="btn-ans yes" data-act="ans" data-id="${t.id}" data-v="yes">✓ نعم</button>
+      <button class="btn-ans no" data-act="ans" data-id="${t.id}" data-v="no">✗ لا</button>
     </div>
     <div class="foot"><span>${nextText(t)}</span>${others.length ? `<div class="pchips">${others.map(id => pchip(t, id)).join('')}</div>` : ''}</div>
   </article>`;
@@ -658,7 +663,7 @@ function previewHTML(){
       <div class="pv-acts"><span>✅ نعم</span><span>${safeLink(E.link) || (E.link && /\./.test(E.link)) ? '▶️ افتح الرابط' : '❌ لا'}</span></div></div>
     <p class="summary-text">${ok ? `📅 ${daysText(E.days)} · من ${fmtTime(E.start)} إلى ${fmtTime(E.end)} · ${rep}` : '⚠️ اختر يوماً واحداً على الأقل، واجعل النهاية بعد البداية'}</p>`;
 }
-function closeEditor(){ E = null; $('#sheet').innerHTML = ''; }
+function closeEditor(){ E = null; $('#sheet').innerHTML = ''; if (bg.stale) { bg.stale = false; refresh(); } }
 
 /* ===================== رمز سري ===================== */
 const PIN_ATTRS = 'type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" style="direction:ltr;text-align:center;letter-spacing:10px;font-size:22px"';
@@ -693,17 +698,29 @@ function ask(msg, yesLabel){
   });
 }
 function answer(id, v){
+  if (String(id).startsWith('tmp')) return toast('لحظة… جارٍ حفظ المهمة');
   const key = B.today + '|' + id + '|' + B.me.id;
   const left = () => myToday().filter(t => val(t, B.me.id) !== 'yes').length;
   const before = left();
   if (v) R[key] = v; else delete R[key];
   haptic(); render();
   if (v === 'yes' && before === 1 && left() === 0) confetti(); else if (v === 'yes') toast('بارك الله فيك ✅');
+  bg('answer', {taskId: id, value: v});
+}
+/** يرسل التغيير للخادم في الخلفية بالترتيب، والواجهة تتحدث فوراً دون انتظار */
+function bg(action, payload){
   ANS_N++; syncing(true);
-  answer.q = (answer.q || Promise.resolve())
-    .then(() => call('answer', {taskId: id, value: v}))
-    .then(d => { if (--ANS_N === 0) { syncing(false); applyBoot(d); } },
-          e => { ANS_N--; syncing(false); toast(e.message, true); refresh(); });
+  bg.q = (bg.q || Promise.resolve())
+    .then(() => call(action, payload))
+    .then(d => { if (--ANS_N === 0) { syncing(false); if (d && d.me) { if (E) bg.stale = true; else applyBoot(d); } } },
+          e => { ANS_N--; if (!ANS_N) syncing(false); toast('لم يُحفظ: ' + e.message, true); refresh(); });
+}
+/** نسخة محلية فورية من المهمة بعد الحفظ (قبل رد الخادم) */
+function localTask(p, old){
+  const owner = old ? old.owner : B.me.id;
+  const assignees = p.private ? [owner] : p.everyone ? B.users.map(u => u.id) : p.assignees.slice();
+  return Object.assign({}, old || {}, p, {id: old ? old.id : 'tmp' + Date.now(), owner, assignees,
+    created: old ? old.created : Date.now(), updated: Date.now(), interval: Number(p.interval), priority: Number(p.priority), maxPerDay: Number(p.maxPerDay) || 0});
 }
 async function logout(){
   if (!(await ask('تسجيل الخروج من هذا الجهاز؟ ستتوقف إشعاراتك عليه.', 'خروج'))) return;
@@ -720,7 +737,7 @@ const ACT = {
   nudge: el => { haptic(); run(() => call('nudge', {taskId:el.dataset.id, userId:el.dataset.u}), 'وصله تنبيهك 👋'); },
   newTask: () => openEditor(null),
   preset: el => openEditor(null, PRESETS[+el.dataset.i]),
-  editTask: el => openEditor(B.tasks.find(t => t.id === el.dataset.id)),
+  editTask: el => { if (el.dataset.id.startsWith('tmp')) return toast('لحظة… جارٍ حفظ المهمة'); openEditor(B.tasks.find(t => t.id === el.dataset.id)); },
   test: () => run(() => call('testNotify'), 'أُرسل — يصلك خلال ثوانٍ 📱'),
   enablePush: () => enablePush(),
   disablePush: () => disablePush(),
@@ -775,10 +792,20 @@ const ACT = {
     if (!E.days.length || toMin(E.end) <= toMin(E.start)) return toast('راجع الأيام والأوقات', true);
     const isNew = !E.id, payload = Object.assign({}, E, {private: E.mode === 'me', everyone: E.mode === 'all'});
     delete payload._adv; delete payload._emo; delete payload.mode;
-    const d = await run(() => call('saveTask', payload), isNew ? 'أُضيفت المهمة 🌱' : 'حُفظ ✓');
-    if (d) { closeEditor(); if (isNew) { VIEW = 'today'; render(); } }
+    const old = isNew ? null : B.tasks.find(t => t.id === E.id);
+    const t = localTask(payload, old);
+    if (old) B.tasks[B.tasks.indexOf(old)] = t; else B.tasks.push(t);
+    closeEditor(); haptic();
+    if (isNew) { VIEW = 'today'; window.scrollTo(0, 0); }
+    render(); toast(isNew ? 'أُضيفت المهمة 🌱' : 'حُفظ ✓');
+    bg('saveTask', payload);
   },
-  'e-del': async () => { if (!(await ask('حذف «' + E.title + '» وسجلّها؟', 'حذف'))) return; const id = E.id; const d = await run(() => call('deleteTask', {id}), 'حُذفت'); if (d) closeEditor(); },
+  'e-del': async () => {
+    if (!(await ask('حذف «' + E.title + '» وسجلّها؟', 'حذف'))) return;
+    const id = E.id; B.tasks = B.tasks.filter(t => t.id !== id);
+    closeEditor(); render(); toast('حُذفت');
+    bg('deleteTask', {id});
+  },
 };
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
@@ -787,7 +814,10 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const el = e.target;
-  if (el.dataset.act === 'toggleTask') { haptic(); return run(() => call('toggleTask', {id:el.dataset.id, active:el.checked}), el.checked ? 'فُعّلت' : 'أُوقفت'); }
+  if (el.dataset.act === 'toggleTask') {
+    haptic(); const t = B.tasks.find(x => x.id === el.dataset.id); if (t) t.active = el.checked; render();
+    toast(el.checked ? 'فُعّلت' : 'أُوقفت'); return bg('toggleTask', {id:el.dataset.id, active:el.checked});
+  }
   if (el.dataset.bind && E && el.type === 'checkbox') { E[el.dataset.bind] = el.checked; $('#e-preview').innerHTML = previewHTML(); }
 });
 document.addEventListener('input', e => {
