@@ -249,8 +249,7 @@ function tick() {
     let state = JSON.parse(props.getProperty('NOTIFY_STATE') || '{}');
     if (state.date !== n.date) state = { date: n.date, m: {} };
 
-    const answered = {};
-    readResponses_(n.date).forEach(function (r) { answered[r.taskId + '|' + r.userId] = r.value; });
+    const answered = answeredMap_(tasks, n.date);
     const toPush = {};
 
     tasks.forEach(function (t) {
@@ -440,10 +439,11 @@ function answerCore_(me, p) {
   if (t.assignees.indexOf(me.id) < 0) throw new Error('هذه المهمة ليست لك');
   const value = p.value === 'yes' || p.value === 'no' ? p.value : '';
   const n = now_();
-  const date = p.date && /^\d{4}-\d{2}-\d{2}$/.test(p.date) && p.date <= n.date && p.date >= addDays_(n.date, -2) ? p.date : n.date;
-  const prev = readResponses_(date).filter(function (r) { return r.taskId === t.id && r.userId === me.id; })[0];
+  const day = p.date && /^\d{4}-\d{2}-\d{2}$/.test(p.date) && p.date <= n.date && p.date >= addDays_(n.date, -2) ? p.date : n.date;
+  const date = keyDate_(t, day);
+  const prev = readResponses_(date).filter(function (r) { return r.date === date && r.taskId === t.id && r.userId === me.id; })[0];
   setResponse_(date, t.id, me.id, value, prev);
-  if (date === n.date && value && (!prev || prev.value !== value)) notifyPartners_(t, me, value);
+  if (date === keyDate_(t, n.date) && value && (!prev || prev.value !== value)) notifyPartners_(t, me, value);
   return { task: t, value: value, date: date };
 }
 
@@ -456,10 +456,11 @@ function notifyPartners_(t, me, value) {
   Object.keys(ids).forEach(function (id) {
     const u = users.filter(function (x) { return x.id === id; })[0];
     if (!u || u.paused || inQuiet_(u, mins)) return;
-    const own = t.assignees.indexOf(u.id) >= 0 && !readResponses_(now_().date).some(function (r) { return r.taskId === t.id && r.userId === u.id; });
+    const kd = keyDate_(t, now_().date);
+    const own = t.assignees.indexOf(u.id) >= 0 && !readResponses_(kd).some(function (r) { return r.date === kd && r.taskId === t.id && r.userId === u.id; });
     push_(u, value === 'yes'
       ? { title: '✅ ' + me.name + ' أنجز', body: t.emoji + ' ' + t.title + '\nبارك الله فيه' + (own ? ' — وأنت؟ 💪' : ''), priority: 2, taskId: own ? t.id : '', tag: 'p-' + t.id + '-' + me.id }
-      : { title: '🤍 ' + me.name + ' لم يُنجز اليوم', body: t.emoji + ' ' + t.title + '\nشجّعه وادعُ له بالتوفيق', priority: 2, tag: 'p-' + t.id + '-' + me.id });
+      : { title: '🤍 ' + me.name + (t.weekly ? ' لم يُنجز هذا الأسبوع' : ' لم يُنجز اليوم'), body: t.emoji + ' ' + t.title + '\nشجّعه وادعُ له بالتوفيق', priority: 2, tag: 'p-' + t.id + '-' + me.id });
   });
 }
 
@@ -495,6 +496,7 @@ function saveTask_(me, p) {
     everyone: everyone,
     assignees: assignees,
     days: days,
+    weekly: !!p.weekly,
     start: start,
     end: end,
     interval: interval,
@@ -615,6 +617,23 @@ function now_() {
 }
 function toMin_(s) { const a = String(s || '0:0').split(':').map(Number); return a[0] * 60 + (a[1] || 0); }
 function validTime_(s, def) { return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(s || '')) ? String(s) : def; }
+/** بداية الأسبوع (الأحد) — المهام الأسبوعية تُسجَّل مرة واحدة تحت هذا التاريخ */
+function weekStart_(dateStr) {
+  const d = new Date(dateStr + 'T12:00:00Z');
+  return addDays_(dateStr, -d.getUTCDay());
+}
+function keyDate_(t, dateStr) { return t.weekly ? weekStart_(dateStr) : dateStr; }
+/** إجابات «الفترة الحالية» لكل مهمة: اليوم للمهام اليومية، والأسبوع للأسبوعية */
+function answeredMap_(tasks, today) {
+  const byId = {};
+  tasks.forEach(function (t) { byId[t.id] = t; });
+  const out = {};
+  readResponses_(weekStart_(today)).forEach(function (r) {
+    const t = byId[r.taskId];
+    if (t && r.date === keyDate_(t, today)) out[r.taskId + '|' + r.userId] = r.value;
+  });
+  return out;
+}
 function addDays_(dateStr, n) {
   const d = new Date(dateStr + 'T12:00:00Z');
   d.setUTCDate(d.getUTCDate() + n);

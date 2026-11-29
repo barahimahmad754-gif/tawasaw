@@ -77,8 +77,8 @@ a{color:inherit}
 .task-title{font-weight:700;font-size:16.5px;line-height:1.35}
 .task-q{color:var(--muted);font-size:13.5px;margin-top:2px}
 .link-btn{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:12px;padding:10px;border-radius:14px;border:1.5px dashed var(--line);color:var(--brand-2);font-weight:700;font-size:14.5px;text-decoration:none}
-.answer{display:grid;grid-template-columns:1.6fr 1fr;gap:10px;margin-top:12px}
-.btn-ans{padding:13px;border-radius:16px;font-weight:700;font-size:16px;border:2px solid var(--line);background:var(--card);transition:transform .1s,background .15s}
+.answer{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.btn-ans{padding:11px;border-radius:14px;font-weight:600;font-size:15px;border:2px solid var(--line);background:var(--card);transition:transform .1s,background .15s}
 .btn-ans:active{transform:scale(.96)}
 .btn-ans.yes{color:var(--yes)}
 .btn-ans.no{color:var(--muted)}
@@ -243,7 +243,7 @@ const PRESETS = [
   {emoji:'🌅',title:'أذكار الصباح',question:'هل قرأت أذكار الصباح؟',start:'05:30',end:'10:00',interval:60},
   {emoji:'🌙',title:'أذكار المساء',question:'هل قرأت أذكار المساء؟',start:'15:30',end:'20:00',interval:60},
   {emoji:'📖',title:'الورد اليومي',question:'هل قرأت وردك من القرآن اليوم؟',start:'06:00',end:'22:00',interval:120},
-  {emoji:'🎧',title:'سماع محاضرة',question:'هل سمعت المحاضرة؟',start:'16:00',end:'22:00',interval:120},
+  {emoji:'🎧',title:'سماع محاضرة',question:'هل سمعت محاضرة هذا الأسبوع؟',start:'16:00',end:'22:00',interval:180,weekly:true},
   {emoji:'☀️',title:'صلاة الضحى',question:'هل صلّيت الضحى؟',start:'07:00',end:'11:30',interval:60},
   {emoji:'🤲',title:'صلاة الوتر',question:'هل أوترت الليلة؟',start:'20:30',end:'23:30',interval:60},
   {emoji:'🍽️',title:'صيام الإثنين والخميس',question:'هل أنت صائم اليوم؟',start:'05:00',end:'11:00',interval:120,days:[1,4]},
@@ -328,7 +328,9 @@ function refresh(){
   call('boot').then(d => { if (!ANS_N && !E) applyBoot(d); }, () => {}).finally(() => syncing(false));
 }
 const user = id => B.users.find(u => u.id === id) || {id, name:'عضو محذوف', color:'#888'};
-const val = (t, uid, d) => R[(d || B.today) + '|' + t.id + '|' + uid] || '';
+const weekStart = d => addDays(d, -dowOf(d)); // الأسبوع يبدأ الأحد
+const keyDay = (t, d) => t.weekly ? weekStart(d || B.today) : (d || B.today);
+const val = (t, uid, d) => R[keyDay(t, d) + '|' + t.id + '|' + uid] || '';
 const isToday = t => t.active !== false && t.days.includes(B.dow);
 const canEdit = t => t.owner === B.me.id || (B.me.admin && !t.private);
 const safeLink = u => /^https?:\/\/[^\s<>"']+$/i.test(String(u || '')) ? u : '';
@@ -338,6 +340,12 @@ const initial = n => { const c = Array.from(String(n || '?').trim())[0] || '?'; 
 
 function streak(t, uid){
   const created = dateIn(B.tz, t.created || 0);
+  if (t.weekly) {
+    let w = weekStart(B.today), s = 0;
+    if (val(t, uid, w) !== 'yes') w = addDays(w, -7);
+    for (let i = 0; i < 60 && w >= weekStart(created); i++, w = addDays(w, -7)) { if (val(t, uid, w) === 'yes') s++; else break; }
+    return s;
+  }
   let d = B.today, s = 0;
   if (val(t, uid, d) !== 'yes') d = addDays(d, -1);
   for (let i = 0; i < 400 && d >= created; i++, d = addDays(d, -1)){
@@ -349,6 +357,16 @@ function streak(t, uid){
 function statsFor(t, uid, span){
   const created = dateIn(B.tz, t.created || 0);
   let sched = 0, yes = 0, best = 0, run = 0;
+  if (t.weekly) {
+    const cur = weekStart(B.today);
+    for (let i = Math.ceil(span / 7) - 1; i >= 0; i--){
+      const w = addDays(cur, -7 * i), v = val(t, uid, w);
+      if (addDays(w, 6) < created || (w === cur && !v)) continue;
+      sched++;
+      if (v === 'yes'){ yes++; run++; best = Math.max(best, run); } else run = 0;
+    }
+    return { rate: sched ? Math.round(yes * 100 / sched) : null, best, yes, sched, streak: streak(t, uid) };
+  }
   for (let i = span - 1; i >= 0; i--){
     const d = addDays(B.today, -i);
     if (d < created || !t.days.includes(dowOf(d))) continue;
@@ -431,7 +449,7 @@ function taskCard(t){
     <div class="row" ${canEdit(t) ? `data-act="editTask" data-id="${t.id}" style="cursor:pointer"` : ''}>
       <div class="emo">${esc(t.emoji)}</div>
       <div class="grow"><div class="task-title">${esc(t.title)}</div>${t.question ? `<div class="task-q">${esc(t.question)}</div>` : ''}</div>
-      ${st ? `<span class="pill">🔥 ${ar(st)}</span>` : ''}
+      ${t.weekly ? '<span class="pill" style="background:var(--soft)">📅 أسبوعية</span>' : ''}${st ? `<span class="pill">🔥 ${ar(st)}</span>` : ''}
     </div>
     ${link ? `<a class="link-btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">▶️ افتح الرابط</a>` : ''}
     <div class="answer">
@@ -455,7 +473,7 @@ function viewToday(){
       <div class="card">${done.map(t => { const v = val(t, B.me.id), others = t.assignees.filter(id => id !== B.me.id); return `<div class="drow">
         <div class="emo s">${esc(t.emoji)}</div>
         <div class="grow"><div class="t" style="font-size:14.5px">${esc(t.title)}</div>${others.length ? `<div class="pchips" style="margin-top:4px">${others.map(id => pchip(t, id)).join('')}</div>` : ''}</div>
-        <span class="badge ${v}">${v === 'yes' ? '✅ أنجزت' : 'لم أُنجز'}</span>
+        <span class="badge ${v}">${v === 'yes' ? '✅ أنجزت' : 'لم أُنجز'}${t.weekly ? ' هذا الأسبوع' : ''}</span>
         <button class="icon-btn" data-act="ans" data-id="${t.id}" data-v="" title="تراجع" aria-label="تراجع">↩</button></div>`; }).join('')}</div>` : ''}
     ${watching.length ? `<div class="stitle"><h2>أتابعها</h2><small>كلّفت بها غيرك</small></div>
       <div class="card">${watching.map(t => `<div class="drow"><div class="emo s">${esc(t.emoji)}</div><div class="grow"><div class="t" style="font-size:14.5px">${esc(t.title)}</div>
@@ -478,7 +496,7 @@ function viewTasks(){
         <div class="emo s">${esc(t.emoji)}</div>
         <div class="grow" ${edit ? `data-act="editTask" data-id="${t.id}" style="cursor:pointer"` : ''}>
           <div class="t" style="font-size:14.5px">${esc(t.title)}${safeLink(t.link) ? ' 🔗' : ''}</div>
-          <div class="s">${esc(who)} · ${daysText(t.days)} · ${fmtTime(t.start)}–${fmtTime(t.end)}</div>
+          <div class="s">${t.weekly ? '📅 أسبوعية · ' : ''}${esc(who)} · ${daysText(t.days)} · ${fmtTime(t.start)}–${fmtTime(t.end)}</div>
         </div>
         ${edit ? `<label class="switch" title="تفعيل"><input type="checkbox" data-act="toggleTask" data-id="${t.id}" ${t.active !== false ? 'checked' : ''}><i></i></label>` : `<span class="s">من ${esc(user(t.owner).name)}</span>`}
       </div>`; }).join('')}</div>`}
@@ -510,6 +528,15 @@ function viewStats(){
 }
 function heatHTML(t, uid){
   const created = dateIn(B.tz, t.created || 0); let cells = '';
+  if (t.weekly) {
+    const cur = weekStart(B.today);
+    for (let i = 3; i >= 0; i--){
+      const w = addDays(cur, -7 * i), v = val(t, uid, w);
+      const c = v === 'yes' ? 'y' : v === 'no' ? 'n' : addDays(w, 6) < created ? 'x' : i === 0 ? '' : 'm';
+      cells += `<i class="${c}${i === 0 ? ' today' : ''}" title="أسبوع ${w}"></i>`;
+    }
+    return `<div class="heat" style="grid-template-columns:repeat(4,1fr)">${cells}</div>`;
+  }
   for (let i = 27; i >= 0; i--){
     const d = addDays(B.today, -i), v = val(t, uid, d);
     const sched = d >= created && t.days.includes(dowOf(d));
@@ -601,7 +628,7 @@ function pushCardHTML(){
 /* ===================== محرر المهام ===================== */
 function openEditor(t, preset){
   E = t ? JSON.parse(JSON.stringify(t)) : {emoji:'🕌', title:'', question:'', link:'', private:false, assignees:B.users.map(u => u.id), days:[...ALL],
-    start:'05:00', end:'22:00', interval:60, maxPerDay:0, priority:3, escalate:false, notifyPartner:true, active:true};
+    start:'05:00', end:'22:00', interval:60, maxPerDay:0, priority:3, escalate:false, notifyPartner:true, active:true, weekly:false};
   if (preset) Object.assign(E, preset, {days: preset.days ? [...preset.days] : [...ALL]});
   E.mode = !t ? 'all' : t.private ? 'me' : (t.everyone || (t.everyone === undefined && t.assignees.length === 1 && t.assignees[0] === t.owner)) ? 'all' : 'pick';
   E._adv = false; E._emo = false;
@@ -627,7 +654,10 @@ function renderEditor(first){
       </div>
       ${E.mode === 'pick' ? `<div class="chips" style="margin-top:8px">${B.users.map(u => `<button class="chip ${E.assignees.includes(u.id) ? 'on' : ''}" data-act="e-who" data-id="${u.id}">${avatar(u, true)}${u.id === B.me.id ? 'أنا' : esc(u.name)}</button>`).join('')}</div>` : ''}
       <p class="hint">${modeHint}</p></div>
-    <div class="field"><label>الأيام</label>
+    <div class="field"><label>كم مرة؟</label>
+      <div class="seg"><button class="${!E.weekly ? 'on' : ''}" data-act="e-weekly" data-v="0">كل يوم</button><button class="${E.weekly ? 'on' : ''}" data-act="e-weekly" data-v="1">📅 مرة في الأسبوع</button></div>
+      <p class="hint">${E.weekly ? 'تجيب مرة واحدة في الأسبوع (يبدأ الأحد)، وبعدها يتوقف التذكير حتى الأسبوع القادم.' : 'تجيب كل يوم من الأيام المختارة.'}</p></div>
+    <div class="field"><label>${E.weekly ? 'الأيام التي يصلك فيها التذكير' : 'الأيام'}</label>
       <div class="days">${ALL.map(d => `<button class="day ${E.days.includes(d) ? 'on' : ''}" data-act="e-day" data-v="${d}" aria-label="${DAY_FULL[d]}">${DAY_SHORT[d]}</button>`).join('')}</div>
       <div class="quick"><button data-act="e-days" data-v="all">كل يوم</button><button data-act="e-days" data-v="work">الأحد–الخميس</button><button data-act="e-days" data-v="mt">إثنين وخميس</button><button data-act="e-days" data-v="fri">الجمعة</button></div></div>
     <div class="row2">
@@ -661,7 +691,7 @@ function previewHTML(){
   const rep = E.interval ? `${intervalText(E.interval)} حتى تجيب` : 'مرة واحدة';
   return `<div class="pv"><div class="pv-top"><img src="icon-192.png" alt="">تواصَوا · الآن</div><b>${esc(E.emoji)} ${esc(E.title || 'اسم المهمة')}</b><p>${esc(msg)}</p>
       <div class="pv-acts"><span>✅ نعم</span><span>${safeLink(E.link) || (E.link && /\./.test(E.link)) ? '▶️ افتح الرابط' : '❌ لا'}</span></div></div>
-    <p class="summary-text">${ok ? `📅 ${daysText(E.days)} · من ${fmtTime(E.start)} إلى ${fmtTime(E.end)} · ${rep}` : '⚠️ اختر يوماً واحداً على الأقل، واجعل النهاية بعد البداية'}</p>`;
+    <p class="summary-text">${ok ? `${E.weekly ? 'مرة في الأسبوع · تذكير ' : '📅 '}${daysText(E.days)} · من ${fmtTime(E.start)} إلى ${fmtTime(E.end)} · ${rep}` : '⚠️ اختر يوماً واحداً على الأقل، واجعل النهاية بعد البداية'}</p>`;
 }
 function closeEditor(){ E = null; $('#sheet').innerHTML = ''; if (bg.stale) { bg.stale = false; refresh(); } }
 
@@ -699,7 +729,8 @@ function ask(msg, yesLabel){
 }
 function answer(id, v){
   if (String(id).startsWith('tmp')) return toast('لحظة… جارٍ حفظ المهمة');
-  const key = B.today + '|' + id + '|' + B.me.id;
+  const tk = B.tasks.find(x => x.id === id);
+  const key = (tk ? keyDay(tk) : B.today) + '|' + id + '|' + B.me.id;
   const left = () => myToday().filter(t => val(t, B.me.id) !== 'yes').length;
   const before = left();
   if (v) R[key] = v; else delete R[key];
@@ -782,6 +813,7 @@ const ACT = {
     if (k === 'emoji') E._emo = false;
     if (k === 'private' && !E.private && !E.assignees.length) E.assignees = B.users.map(u => u.id);
     renderEditor(); },
+  'e-weekly': el => { E.weekly = el.dataset.v === '1'; renderEditor(); },
   'e-mode': el => { E.mode = el.dataset.v; if (E.mode === 'pick' && !E.assignees.length) E.assignees = [B.me.id]; renderEditor(); },
   'e-who': el => { const id = el.dataset.id; E.assignees = E.assignees.includes(id) ? E.assignees.filter(x => x !== id) : [...E.assignees, id]; renderEditor(); },
   'e-day': el => { const d = +el.dataset.v; E.days = E.days.includes(d) ? E.days.filter(x => x !== d) : [...E.days, d].sort(); renderEditor(); },
