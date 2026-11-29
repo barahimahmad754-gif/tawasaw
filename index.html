@@ -230,7 +230,7 @@ input[type=time]::-webkit-date-and-time-value{text-align:center}
 const API_URL = 'https://script.google.com/macros/s/AKfycby2zsP42IgnqD-mVc5RQ3QBupvbn52DLl2cHbn3by-v-D5OS59VXj1sQExTmG9gXJ4/exec';
 const IN_GAS = !!(window.google && google.script && google.script.run);
 const CACHE_KEY = 'tawasaw_boot_v2';
-const APP_VERSION = '٢٩ نوفمبر — أسبوعية';
+const APP_VERSION = '٢٩ نوفمبر — تواريخ وتجربة الإشعار';
 
 const DAY_FULL = ['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 const DAY_SHORT = ['ح','ن','ث','ر','خ','ج','س'];
@@ -332,7 +332,12 @@ const user = id => B.users.find(u => u.id === id) || {id, name:'عضو محذو�
 const weekStart = d => addDays(d, -dowOf(d)); // الأسبوع يبدأ الأحد
 const keyDay = (t, d) => t.weekly ? weekStart(d || B.today) : (d || B.today);
 const val = (t, uid, d) => R[keyDay(t, d) + '|' + t.id + '|' + uid] || '';
-const isToday = t => t.active !== false && t.days.includes(B.dow);
+const inRange = (t, d) => (!t.from || d >= t.from) && (!t.until || d <= t.until);
+const isToday = t => t.active !== false && t.days.includes(B.dow) && inRange(t, B.today);
+const startOf = t => { const c = dateIn(B.tz, t.created || 0); return t.from && t.from > c ? t.from : c; };
+function fmtDate(d){ try { return new Intl.DateTimeFormat('ar-SA-u-ca-gregory', {weekday:'long', day:'numeric', month:'long', timeZone:'UTC'}).format(new Date(d + 'T12:00:00Z')); } catch(e){ return d; } }
+const nextSunday = () => addDays(B.today, 7 - dowOf(B.today));
+const nextMonth = () => { const [y, m] = B.today.split('-').map(Number); return m === 12 ? (y + 1) + '-01-01' : y + '-' + pad(m + 1) + '-01'; };
 const canEdit = t => t.owner === B.me.id || (B.me.admin && !t.private);
 const safeLink = u => /^https?:\/\/[^\s<>"']+$/i.test(String(u || '')) ? u : '';
 const myToday = () => B.tasks.filter(t => isToday(t) && t.assignees.includes(B.me.id));
@@ -340,7 +345,7 @@ function avatar(u, sm){ return `<div class="avatar${sm?' sm':''}" style="backgro
 const initial = n => { const c = Array.from(String(n || '?').trim())[0] || '?'; return /[أإآٱ]/.test(c) ? 'ا' : c; };
 
 function streak(t, uid){
-  const created = dateIn(B.tz, t.created || 0);
+  const created = startOf(t);
   if (t.weekly) {
     let w = weekStart(B.today), s = 0;
     if (val(t, uid, w) !== 'yes') w = addDays(w, -7);
@@ -356,7 +361,7 @@ function streak(t, uid){
   return s;
 }
 function statsFor(t, uid, span){
-  const created = dateIn(B.tz, t.created || 0);
+  const created = startOf(t);
   let sched = 0, yes = 0, best = 0, run = 0;
   if (t.weekly) {
     const cur = weekStart(B.today);
@@ -430,6 +435,7 @@ function bannerHTML(){
 function nextText(t){
   const mins = nowMins(), s = toMin(t.start), e = toMin(t.end);
   if (B.me.paused) return '⏸️ الإشعارات موقوفة';
+  if ((B.notif[t.id + '|' + B.me.id] || {}).z) return '🔕 لا تذكير اليوم — يعود غداً';
   if (mins < s) return '🔔 يبدأ التذكير ' + fmtTime(t.start);
   if (mins > e) return 'انتهى وقت التذكير';
   const n = B.notif[t.id + '|' + B.me.id];
@@ -454,8 +460,8 @@ function taskCard(t){
     </div>
     ${link ? `<a class="link-btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">▶️ افتح الرابط</a>` : ''}
     <div class="answer">
-      <button class="btn-ans yes" data-act="ans" data-id="${t.id}" data-v="yes">✓ نعم</button>
-      <button class="btn-ans no" data-act="ans" data-id="${t.id}" data-v="no">✗ لا</button>
+      <button class="btn-ans yes" data-act="ans" data-id="${t.id}" data-v="yes">${t.weekly ? '✓ أتممتها' : '✓ نعم'}</button>
+      ${t.weekly ? `<button class="btn-ans no" data-act="snooze" data-id="${t.id}">⏭ ليس بعد</button>` : `<button class="btn-ans no" data-act="ans" data-id="${t.id}" data-v="no">✗ لا</button>`}
     </div>
     <div class="foot"><span>${nextText(t)}</span>${others.length ? `<div class="pchips">${others.map(id => pchip(t, id)).join('')}</div>` : ''}</div>
   </article>`;
@@ -497,7 +503,7 @@ function viewTasks(){
         <div class="emo s">${esc(t.emoji)}</div>
         <div class="grow" ${edit ? `data-act="editTask" data-id="${t.id}" style="cursor:pointer"` : ''}>
           <div class="t" style="font-size:14.5px">${esc(t.title)}${safeLink(t.link) ? ' 🔗' : ''}</div>
-          <div class="s">${t.weekly ? '📅 أسبوعية · ' : ''}${esc(who)} · ${daysText(t.days)} · ${fmtTime(t.start)}–${fmtTime(t.end)}</div>
+          <div class="s">${t.from && t.from > B.today ? '⏳ تبدأ ' + esc(fmtDate(t.from)) + ' · ' : ''}${t.until && t.until < B.today ? '🏁 انتهت · ' : ''}${t.weekly ? '📅 أسبوعية · ' : ''}${esc(who)} · ${daysText(t.days)} · ${fmtTime(t.start)}–${fmtTime(t.end)}</div>
         </div>
         ${edit ? `<label class="switch" title="تفعيل"><input type="checkbox" data-act="toggleTask" data-id="${t.id}" ${t.active !== false ? 'checked' : ''}><i></i></label>` : `<span class="s">من ${esc(user(t.owner).name)}</span>`}
       </div>`; }).join('')}</div>`}
@@ -528,7 +534,7 @@ function viewStats(){
   </div>`;
 }
 function heatHTML(t, uid){
-  const created = dateIn(B.tz, t.created || 0); let cells = '';
+  const created = startOf(t); let cells = '';
   if (t.weekly) {
     const cur = weekStart(B.today);
     for (let i = 3; i >= 0; i--){
@@ -630,10 +636,11 @@ function pushCardHTML(){
 /* ===================== محرر المهام ===================== */
 function openEditor(t, preset){
   E = t ? JSON.parse(JSON.stringify(t)) : {emoji:'🕌', title:'', question:'', link:'', private:false, assignees:B.users.map(u => u.id), days:[...ALL],
-    start:'05:00', end:'22:00', interval:60, maxPerDay:0, priority:3, escalate:false, notifyPartner:true, active:true, weekly:false};
+    start:'05:00', end:'22:00', interval:60, maxPerDay:0, priority:3, escalate:false, notifyPartner:true, active:true, weekly:false, from:'', until:''};
   if (preset) Object.assign(E, preset, {days: preset.days ? [...preset.days] : [...ALL]});
   E.mode = !t ? 'all' : t.private ? 'me' : (t.everyone || (t.everyone === undefined && t.assignees.length === 1 && t.assignees[0] === t.owner)) ? 'all' : 'pick';
   E._adv = false; E._emo = false;
+  E._pickFrom = !!(E.from && E.from > B.today && E.from !== nextSunday() && E.from !== nextMonth());
   renderEditor(true);
 }
 function renderEditor(first){
@@ -665,6 +672,16 @@ function renderEditor(first){
     <div class="row2">
       <div class="field"><label>ذكّرني من</label><input class="inp" type="time" data-bind="start" value="${esc(E.start)}"></div>
       <div class="field"><label>إلى</label><input class="inp" type="time" data-bind="end" value="${esc(E.end)}"></div></div>
+    <div class="field"><label>متى تبدأ؟</label>
+      <div class="chips">
+        <button class="chip ${!E.from || E.from <= B.today ? 'on' : ''}" data-act="e-from" data-v="now">من اليوم</button>
+        <button class="chip ${E.from && E.from === nextSunday() ? 'on' : ''}" data-act="e-from" data-v="week">الأسبوع القادم</button>
+        <button class="chip ${E.from && E.from === nextMonth() ? 'on' : ''}" data-act="e-from" data-v="month">الشهر القادم</button>
+        <button class="chip ${E._pickFrom ? 'on' : ''}" data-act="e-from" data-v="pick">📆 تاريخ</button>
+      </div>
+      ${E._pickFrom ? `<input class="inp" type="date" data-bind="from" value="${esc(E.from || B.today)}" min="${B.today}" style="margin-top:8px">` : ''}
+      <div class="row2" style="margin-top:8px;align-items:center"><label class="muted" style="font-size:13.5px">تنتهي في (اختياري)</label><input class="inp" type="date" data-bind="until" value="${esc(E.until || '')}" min="${esc(E.from || B.today)}"></div>
+      ${E.from && E.from > B.today ? `<p class="hint">⏳ تظهر المهمة ويبدأ تذكيرها ${esc(fmtDate(E.from))}</p>` : ''}</div>
     <div class="field"><label>كرّر التذكير حتى أجيب</label>
       <div class="chips">${INTERVALS.map(([v, l]) => `<button class="chip ${E.interval === v ? 'on' : ''}" data-act="e-set" data-k="interval" data-v="${v}">${l}</button>`).join('')}</div></div>
     <button class="adv-toggle" data-act="e-adv"><span>خيارات متقدمة</span><span>${E._adv ? '▴' : '▾'}</span></button>
@@ -681,6 +698,7 @@ function renderEditor(first){
       <button class="btn primary" data-act="e-save">${E.id ? 'حفظ' : 'إنشاء المهمة'}</button>
       ${E.id ? `<button class="btn ghost danger" data-act="e-del" aria-label="حذف">🗑️</button>` : ''}
     </div>
+    ${E.id && !String(E.id).startsWith('tmp') ? `<button class="btn ghost block" style="margin-top:4px" data-act="testTask">🔔 جرّب إشعار هذه المهمة</button>` : ''}
   </div></div>`;
   if (!first) $('.sheet').scrollTop = top;
   else if (!E.id && !E.title) setTimeout(() => { const i = $('[data-bind="title"]'); if (i) i.focus(); }, 280);
@@ -815,6 +833,11 @@ const ACT = {
     if (k === 'emoji') E._emo = false;
     if (k === 'private' && !E.private && !E.assignees.length) E.assignees = B.users.map(u => u.id);
     renderEditor(); },
+  'e-from': el => { const v = el.dataset.v; E._pickFrom = v === 'pick';
+    E.from = v === 'now' ? '' : v === 'week' ? nextSunday() : v === 'month' ? nextMonth() : (E.from || B.today);
+    if (E.until && E.from && E.until < E.from) E.until = ''; renderEditor(); },
+  testTask: () => { const id = E.id; run(() => call('testTask', {taskId: id}), 'أُرسل — يصلك خلال ثوانٍ 📱'); },
+  snooze: el => { const k = el.dataset.id + '|' + B.me.id; B.notif[k] = Object.assign({c:0, l:0}, B.notif[k], {z:1}); haptic(); render(); toast('حسناً، نذكّرك غداً 🤍'); bg('snooze', {taskId: el.dataset.id}); },
   'e-weekly': el => { E.weekly = el.dataset.v === '1'; renderEditor(); },
   'e-mode': el => { E.mode = el.dataset.v; if (E.mode === 'pick' && !E.assignees.length) E.assignees = [B.me.id]; renderEditor(); },
   'e-who': el => { const id = el.dataset.id; E.assignees = E.assignees.includes(id) ? E.assignees.filter(x => x !== id) : [...E.assignees, id]; renderEditor(); },
@@ -825,7 +848,7 @@ const ACT = {
     if (E.mode === 'pick' && !E.assignees.length) return toast('اختر شخصاً واحداً على الأقل', true);
     if (!E.days.length || toMin(E.end) <= toMin(E.start)) return toast('راجع الأيام والأوقات', true);
     const isNew = !E.id, payload = Object.assign({}, E, {private: E.mode === 'me', everyone: E.mode === 'all'});
-    delete payload._adv; delete payload._emo; delete payload.mode;
+    delete payload._adv; delete payload._emo; delete payload.mode; delete payload._pickFrom;
     const old = isNew ? null : B.tasks.find(t => t.id === E.id);
     const t = localTask(payload, old);
     if (old) B.tasks[B.tasks.indexOf(old)] = t; else B.tasks.push(t);

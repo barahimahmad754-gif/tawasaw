@@ -211,6 +211,28 @@ function handle_(token, action, p) {
         writeTable_('Users', users);
         return boot_(me);
       }
+      case 'testTask': {
+        if (!(me.subs || []).length) throw new Error('فعّل الإشعارات على جهازك أولاً من الإعدادات');
+        const tasks = readTable_('Tasks');
+        const t = findTask_(tasks, p.taskId, me, false);
+        const msg = reminderMsg_(t, me, 0, users, answeredMap_(tasks, now_().date));
+        msg.title = '🔔 تجربة: ' + msg.title;
+        if (!push_(me, msg)) throw new Error('تعذّر إرسال الإشعار — جرّب إعادة تفعيل الإشعارات');
+        return { sent: true };
+      }
+      case 'snooze': {
+        // «ليس بعد»: لا تذكير لهذه المهمة بقية اليوم (يعود غداً)
+        const tasks = readTable_('Tasks');
+        const t = findTask_(tasks, p.taskId, me, false);
+        const n = now_();
+        const props = PropertiesService.getScriptProperties();
+        let state = JSON.parse(props.getProperty('NOTIFY_STATE') || '{}');
+        if (state.date !== n.date) state = { date: n.date, m: {} };
+        const key = t.id + '|' + me.id;
+        state.m[key] = Object.assign(state.m[key] || { c: 0, l: 0 }, { z: 1 });
+        props.setProperty('NOTIFY_STATE', JSON.stringify(state));
+        return boot_(me);
+      }
       case 'nudge': {
         const tasks = readTable_('Tasks');
         const t = findTask_(tasks, p.taskId, me, false);
@@ -254,6 +276,7 @@ function tick() {
 
     tasks.forEach(function (t) {
       if (t.days.indexOf(n.dow) < 0) return;
+      if ((t.from && n.date < t.from) || (t.until && n.date > t.until)) return;
       if (n.mins < toMin_(t.start) || n.mins > toMin_(t.end)) return;
       t.assignees.forEach(function (uid) {
         const u = users.filter(function (x) { return x.id === uid; })[0];
@@ -261,6 +284,7 @@ function tick() {
         const key = t.id + '|' + uid;
         if (answered[key]) return;
         const s = state.m[key] || { c: 0, l: 0 };
+        if (s.z) return;
         if (t.interval === 0 && s.c >= 1) return;
         if (t.maxPerDay && s.c >= t.maxPerDay) return;
         if (s.l && n.d.getTime() - s.l < t.interval * 60000 - 90000) return;
@@ -289,7 +313,7 @@ function reminderMsg_(t, u, count, users, answered) {
   if (count > 0) msg += '\n🔁 التذكير رقم ' + (count + 1);
   let pr = t.priority || 3;
   if (t.escalate) pr = Math.min(5, pr + Math.floor(count / 2));
-  return { title: t.emoji + ' ' + t.title, body: msg, priority: pr, taskId: t.id, tag: 'task-' + t.id, link: t.link || '' };
+  return { title: t.emoji + ' ' + t.title, body: msg, priority: pr, taskId: t.id, tag: 'task-' + t.id, link: t.link || '', weekly: !!t.weekly };
 }
 
 /* ============================================================
@@ -483,6 +507,8 @@ function saveTask_(me, p) {
   const days = (p.days || []).map(Number).filter(function (d, i, a) { return d >= 0 && d <= 6 && a.indexOf(d) === i; }).sort();
   if (!days.length) throw new Error('اختر يوماً واحداً على الأقل');
   const start = validTime_(p.start, '05:00'), end = validTime_(p.end, '22:00');
+  const from = validDate_(p.from), until = validDate_(p.until);
+  if (from && until && until < from) throw new Error('تاريخ النهاية قبل تاريخ البداية');
   if (toMin_(end) <= toMin_(start)) throw new Error('وقت النهاية يجب أن يكون بعد وقت البداية');
   const interval = INTERVALS.indexOf(Number(p.interval)) >= 0 ? Number(p.interval) : 60;
   const t = {
@@ -497,6 +523,8 @@ function saveTask_(me, p) {
     assignees: assignees,
     days: days,
     weekly: !!p.weekly,
+    from: from,
+    until: until,
     start: start,
     end: end,
     interval: interval,
@@ -616,6 +644,7 @@ function now_() {
   return { d: d, date: f('yyyy-MM-dd'), dow: Number(f('u')) % 7, mins: Number(f('H')) * 60 + Number(f('m')) };
 }
 function toMin_(s) { const a = String(s || '0:0').split(':').map(Number); return a[0] * 60 + (a[1] || 0); }
+function validDate_(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) ? String(s) : ''; }
 function validTime_(s, def) { return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(s || '')) ? String(s) : def; }
 /** بداية الأسبوع (الأحد) — المهام الأسبوعية تُسجَّل مرة واحدة تحت هذا التاريخ */
 function weekStart_(dateStr) {

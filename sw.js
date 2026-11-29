@@ -2,7 +2,7 @@
  * ١) يحفظ ملفات التطبيق على الجهاز ليفتح فوراً (وحتى بدون إنترنت)
  * ٢) يستقبل الإشعارات ويعرضها، ويسجّل «نعم» من الإشعار نفسه
  */
-const SHELL = 'tawasaw-shell-v4';
+const SHELL = 'tawasaw-shell-v5';
 const CFG_CACHE = 'tawasaw-cfg';
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
@@ -87,6 +87,7 @@ self.addEventListener('push', e => e.waitUntil((async () => {
     data: { taskId: n.taskId || '', link: n.link || '' },
     actions: !n.taskId ? []
       : n.link ? [{ action: 'yes', title: '✅ نعم' }, { action: 'open', title: '▶️ افتح الرابط' }]
+      : n.weekly ? [{ action: 'yes', title: '✅ أتممتها' }, { action: 'later', title: '⏭ ليس بعد' }]
       : [{ action: 'yes', title: '✅ نعم' }, { action: 'no', title: '❌ لا' }],
   })));
   const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
@@ -99,6 +100,12 @@ self.addEventListener('notificationclick', e => {
   n.close();
   if (e.action === 'open' && /^https?:\/\//i.test(link || '')) {
     e.waitUntil(self.clients.openWindow(link));
+    return;
+  }
+  if (taskId && e.action === 'later') {
+    e.waitUntil(api('snooze', { taskId }).then(() => self.registration.showNotification('حسناً، نذكّرك غداً 🤍', {
+      body: 'لا تذكير لهذه المهمة بقية اليوم', tag: 'ack', silent: true, dir: 'rtl', lang: 'ar', icon: 'icon-192.png',
+    })).catch(() => openApp()));
     return;
   }
   if (taskId && (e.action === 'yes' || e.action === 'no')) {
