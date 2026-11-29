@@ -464,7 +464,7 @@ function answerCore_(me, p) {
   if (t.assignees.indexOf(me.id) < 0) throw new Error('هذه المهمة ليست لك');
   const value = p.value === 'yes' || p.value === 'no' ? p.value : '';
   const n = now_();
-  const day = p.date && /^\d{4}-\d{2}-\d{2}$/.test(p.date) && p.date <= n.date && p.date >= addDays_(n.date, -2) ? p.date : taskNow_(t, n).date;
+  const day = p.date && /^\d{4}-\d{2}-\d{2}$/.test(p.date) && p.date <= n.date && p.date >= addDays_(n.date, -8) ? p.date : taskNow_(t, n).date;
   const date = keyDate_(t, day);
   const prev = readResponses_(date).filter(function (r) { return r.date === date && r.taskId === t.id && r.userId === me.id; })[0];
   setResponse_(date, t.id, me.id, value, prev);
