@@ -13,6 +13,8 @@ const CONFIG = {
   PAGE_URL: 'https://barahimahmad754-gif.github.io/tawasaw/',       // رابط الواجهة على GitHub Pages (مثل https://name.github.io/tawasaw/) — اتركه فارغاً لاستخدام رابط Google
   TICK_MINUTES: 5,      // كل كم دقيقة يفحص الخادم المهام (1، 5، 10، 15، 30)
   HISTORY_DAYS: 60,     // كم يوماً من السجل يُرسل للواجهة
+  KEEP_DAYS: 400,       // السجل الأقدم من هذا يُنقل إلى ورقة «Archive» ليبقى التطبيق سريعاً
+  QUEUE_MS: 3 * 3600000, // الإشعار الذي لم يصل خلال ٣ ساعات لا فائدة منه
 };
 
 const SHEETS = {
@@ -79,7 +81,10 @@ function api(token, action, payload) {
   try {
     return JSON.stringify({ ok: true, data: handle_(String(token || ''), String(action || ''), payload || {}) });
   } catch (err) {
-    return JSON.stringify({ ok: false, error: String((err && err.message) || err) });
+    const m = String((err && err.message) || err);
+    // أخطاء مؤقتة من Google (ازدحام/مهلة): الواجهة تعيد المحاولة تلقائياً بدل أن تضيع الإجابة
+    const retry = /lock|timed? ?out|timeout|Service|Exceeded|try again|temporar/i.test(m);
+    return JSON.stringify({ ok: false, error: retry ? 'الخادم مشغول — سيُعاد الإرسال تلقائياً' : m, retry: retry });
   }
 }
 
@@ -89,7 +94,7 @@ function handle_(token, action, p) {
     return { ready: ready, initialized: ready ? readTable_('Users').length > 0 : false, appName: CONFIG.APP_NAME };
   }
   // القراءة لا تحتاج قفلاً (أسرع)، والكتابة فقط تنتظر دورها
-  const needLock = !/^(boot|login)$/.test(action);
+  const needLock = !/^(boot|login|pending)$/.test(action);
   const lock = LockService.getScriptLock();
   if (needLock) lock.waitLock(20000);
   try {
@@ -153,7 +158,9 @@ function handle_(token, action, p) {
         return boot_(me);
       }
       case 'updateMe': {
-        me.name = cleanName_(p.name);
+        const nm = cleanName_(p.name);
+        if (users.some(function (u) { return u.id !== me.id && sameName_(u.name, nm); })) throw new Error('هذا الاسم مستخدم عند شخص آخر — اختر اسماً مختلفاً');
+        me.name = nm;
         me.quietStart = validTime_(p.quietStart, '');
         me.quietEnd = validTime_(p.quietEnd, '');
         me.paused = !!p.paused;
@@ -191,11 +198,11 @@ function handle_(token, action, p) {
         return { sent: true };
       }
       case 'pending': {
-        const props = PropertiesService.getScriptProperties();
-        const q = JSON.parse(props.getProperty('PQ_' + me.id) || '[]');
-        props.deleteProperty('PQ_' + me.id);
-        const cutoff = Date.now() - 6 * 3600000;
-        return { items: q.filter(function (m) { return m.ts > cutoff; }) };
+        // كل جهاز يطلب ما وصل بعد آخر إشعار عرضه (since) — فلا يسرق جهازٌ إشعارات جهاز آخر
+        const q = JSON.parse(PropertiesService.getScriptProperties().getProperty('PQ_' + me.id) || '[]');
+        const cutoff = Date.now() - CONFIG.QUEUE_MS, since = Number(p.since) || 0;
+        const fresh = q.filter(function (m) { return m.ts > cutoff; });
+        return { items: fresh.filter(function (m) { return m.ts > since; }), last: fresh[fresh.length - 1] || null };
       }
       case 'subscribe': {
         const ep = String(p.endpoint || '');
@@ -222,15 +229,8 @@ function handle_(token, action, p) {
       }
       case 'snooze': {
         // «ليس بعد»: لا تذكير لهذه المهمة بقية اليوم (يعود غداً)
-        const tasks = readTable_('Tasks');
-        const t = findTask_(tasks, p.taskId, me, false);
-        const n = now_();
-        const props = PropertiesService.getScriptProperties();
-        const state = loadState_(n);
-        const key = t.id + '|' + me.id, td = taskNow_(t, n).date;
-        const cur = state.m[key] && state.m[key].d === td ? state.m[key] : { c: 0, l: 0 };
-        state.m[key] = Object.assign(cur, { z: 1, d: td });
-        props.setProperty('NOTIFY_STATE', JSON.stringify(state));
+        const t = findTask_(readTable_('Tasks'), p.taskId, me, false);
+        snoozeCore_(t, me, p.date);
         return boot_(me);
       }
       case 'nudge': {
@@ -238,15 +238,18 @@ function handle_(token, action, p) {
         const t = findTask_(tasks, p.taskId, me, false);
         const to = users.filter(function (u) { return u.id === p.userId; })[0];
         if (!to || t.assignees.indexOf(to.id) < 0 || to.id === me.id) throw new Error('لا يمكن التنبيه');
+        if (!(to.subs || []).length) throw new Error(to.name + ' لم يفعّل الإشعارات بعد — اطلب منه تفعيلها من الإعدادات');
+        if (to.paused || inQuiet_(to, now_().mins)) throw new Error(to.name + ' في وقت الهدوء الآن — نبّهه لاحقاً');
         const cache = CacheService.getScriptCache();
         const key = ['nudge', me.id, to.id, t.id].join('|');
         if (cache.get(key)) throw new Error('نبّهته قبل قليل، أمهله ربع ساعة 🙂');
-        cache.put(key, '1', 900);
-        push_(to, {
+        const sent = push_(to, {
           title: '👋 ' + me.name + ' يذكّرك',
           body: t.emoji + ' ' + (t.question || t.title) + '\n«الدالّ على الخير كفاعله»',
-          priority: 4, taskId: t.id, tag: 'task-' + t.id, link: t.link || '',
+          priority: 4, taskId: t.id, tag: 'task-' + t.id, link: t.link || '', weekly: !!t.weekly,
         });
+        if (!sent) throw new Error('تعذّر الوصول لجهاز ' + to.name + ' — قد يحتاج إعادة تفعيل الإشعارات');
+        cache.put(key, '1', 900);
         return { sent: true };
       }
       default: throw new Error('إجراء غير معروف');
@@ -263,22 +266,29 @@ function tick() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return;
   try {
-    const users = readTable_('Users');
-    const tasks = readTable_('Tasks').filter(function (t) { return t.active !== false; });
-    if (!tasks.length) return;
     const n = now_();
-    const props = PropertiesService.getScriptProperties();
-    const state = loadState_(n);
-    const answered = answeredMap_(tasks, n);
-    const toPush = {};
-
-    tasks.forEach(function (t0) {
+    try { maintain_(n); } catch (e) { console.error('maintain', e); }
+    const users = readTable_('Users');
+    // ١) المهام التي حان وقت تذكيرها الآن فقط (في الليل غالباً لا شيء ← ينتهي فوراً)
+    const due = [];
+    readTable_('Tasks').forEach(function (t0) {
+      if (t0.active === false) return;
       // الأسبوعية: تذكير واحد يومياً عند وقتها حتى تُنجز
       const t = t0.weekly ? Object.assign({}, t0, { end: '23:59', interval: 0 }) : t0;
       if (!inWindow_(t, n.mins)) return;
       const td = taskNow_(t, n);   // نوافذ الليل (مثل الوتر) تُحسب لليوم الذي بدأت فيه
       if (t.days.indexOf(td.dow) < 0) return;
       if ((t.from && td.date < t.from) || (t.until && td.date > t.until)) return;
+      due.push({ t: t, td: td });
+    });
+    if (!due.length) return;
+    const state = loadState_(n);
+    const answered = answeredMap_(due.map(function (x) { return x.t; }), n);
+    const toPush = {};
+    let changed = false;
+
+    due.forEach(function (x) {
+      const t = x.t, td = x.td;
       t.assignees.forEach(function (uid) {
         const u = users.filter(function (x) { return x.id === uid; })[0];
         if (!u || u.paused || inQuiet_(u, n.mins)) return;
@@ -293,9 +303,10 @@ function tick() {
         enqueue_(u, reminderMsg_(t, u, s.c, users, answered));
         toPush[u.id] = u;
         s.c += 1; s.l = n.d.getTime(); state.m[key] = s;
+        changed = true;
       });
     });
-    props.setProperty('NOTIFY_STATE', JSON.stringify(state));
+    if (changed || state.legacy) saveState_(state);
     Object.keys(toPush).forEach(function (id) { webPush_(toPush[id]); });
   } finally {
     lock.releaseLock();
@@ -330,10 +341,14 @@ function push_(u, msg) {
 
 function enqueue_(u, msg) {
   const props = PropertiesService.getScriptProperties();
-  const key = 'PQ_' + u.id;
-  const q = JSON.parse(props.getProperty(key) || '[]').filter(function (m) { return !msg.tag || m.tag !== msg.tag; });
-  q.push(Object.assign({ id: rid_(8), ts: Date.now() }, msg));
-  props.setProperty(key, JSON.stringify(q.slice(-15)));
+  const key = 'PQ_' + u.id, cutoff = Date.now() - CONFIG.QUEUE_MS;
+  let q = [];
+  try { q = JSON.parse(props.getProperty(key) || '[]'); } catch (e) { q = []; }
+  const lastTs = q.length ? q[q.length - 1].ts : 0;
+  q = q.filter(function (m) { return m.ts > cutoff && (!msg.tag || m.tag !== msg.tag); });
+  // ts يزيد دائماً حتى يعرف كل جهاز ما الجديد عليه
+  q.push(Object.assign({ id: rid_(8), ts: Math.max(Date.now(), lastTs + 1) }, msg));
+  props.setProperty(key, JSON.stringify(q.slice(-10)));   // حدّ الحجم: خاصية Google ≤ ٩ كيلوبايت
 }
 
 function webPush_(u) {
@@ -346,7 +361,7 @@ function webPush_(u) {
       const aud = s.endpoint.match(/^https:\/\/[^\/]+/)[0];
       const r = UrlFetchApp.fetch(s.endpoint, {
         method: 'post', muteHttpExceptions: true,
-        headers: { Authorization: 'vapid t=' + vapidJwt_(aud, keys) + ', k=' + keys.pub, TTL: '43200', Urgency: 'high' },
+        headers: { Authorization: 'vapid t=' + vapidJwt_(aud, keys) + ', k=' + keys.pub, TTL: String(CONFIG.QUEUE_MS / 1000), Urgency: 'high' },
       });
       const code = r.getResponseCode();
       if (code === 404 || code === 410) dead.push(s.endpoint);
@@ -462,14 +477,27 @@ function answerCore_(me, p) {
   const tasks = readTable_('Tasks');
   const t = findTask_(tasks, p.taskId, me, false);
   if (t.assignees.indexOf(me.id) < 0) throw new Error('هذه المهمة ليست لك');
-  const value = p.value === 'yes' || p.value === 'no' ? p.value : '';
+  let value = p.value === 'yes' || p.value === 'no' ? p.value : '';
   const n = now_();
-  const day = p.date && /^\d{4}-\d{2}-\d{2}$/.test(p.date) && p.date <= n.date && p.date >= addDays_(n.date, -8) ? p.date : taskNow_(t, n).date;
+  const day = validDate_(p.date) && p.date <= n.date && p.date >= addDays_(n.date, -8) ? p.date : taskNow_(t, n).date;
+  // المهمة الأسبوعية ليس فيها «لا»: تعني «ليس بعد» (يعود التذكير غداً)
+  if (t.weekly && value === 'no') { snoozeCore_(t, me, day); return { task: t, value: '', date: keyDate_(t, day) }; }
   const date = keyDate_(t, day);
   const prev = readResponses_(date).filter(function (r) { return r.date === date && r.taskId === t.id && r.userId === me.id; })[0];
   setResponse_(date, t.id, me.id, value, prev);
   if (date === keyDate_(t, taskNow_(t, n).date) && value && (!prev || prev.value !== value)) notifyPartners_(t, me, value);
   return { task: t, value: value, date: date };
+}
+
+/** «ليس بعد»: يوقف تذكير هذه المهمة لهذا الشخص بقية يومها */
+function snoozeCore_(t, me, date) {
+  const n = now_();
+  const td = validDate_(date) && date <= n.date && date >= addDays_(n.date, -1) ? date : taskNow_(t, n).date;
+  const m = loadUserState_(me.id, n);
+  const key = t.id + '|' + me.id;
+  const cur = m[key] && m[key].d === td ? m[key] : { c: 0, l: 0 };
+  m[key] = Object.assign(cur, { z: 1, d: td });
+  PropertiesService.getScriptProperties().setProperty('NS_' + me.id, JSON.stringify(m));
 }
 
 function notifyPartners_(t, me, value) {
@@ -478,13 +506,15 @@ function notifyPartners_(t, me, value) {
   const mins = now_().mins;
   const ids = {};
   t.assignees.concat([t.owner]).forEach(function (id) { if (id !== me.id) ids[id] = 1; });
+  const kd = keyDate_(t, taskNow_(t, now_()).date);
+  const done = {};
+  readResponses_(kd).forEach(function (r) { if (r.date === kd && r.taskId === t.id) done[r.userId] = 1; });
   Object.keys(ids).forEach(function (id) {
     const u = users.filter(function (x) { return x.id === id; })[0];
     if (!u || u.paused || inQuiet_(u, mins)) return;
-    const kd = keyDate_(t, taskNow_(t, now_()).date);
-    const own = t.assignees.indexOf(u.id) >= 0 && !readResponses_(kd).some(function (r) { return r.date === kd && r.taskId === t.id && r.userId === u.id; });
+    const own = t.assignees.indexOf(u.id) >= 0 && !done[u.id];
     push_(u, value === 'yes'
-      ? { title: '✅ ' + me.name + ' أنجز', body: t.emoji + ' ' + t.title + '\nبارك الله فيه' + (own ? ' — وأنت؟ 💪' : ''), priority: 2, taskId: own ? t.id : '', tag: 'p-' + t.id + '-' + me.id }
+      ? { title: '✅ ' + me.name + ' أنجز', body: t.emoji + ' ' + t.title + '\nبارك الله فيه' + (own ? ' — وأنت؟ 💪' : ''), priority: 2, taskId: own ? t.id : '', tag: 'p-' + t.id + '-' + me.id, weekly: !!t.weekly }
       : { title: '🤍 ' + me.name + (t.weekly ? ' لم يُنجز هذا الأسبوع' : ' لم يُنجز اليوم'), body: t.emoji + ' ' + t.title + '\nشجّعه وادعُ له بالتوفيق', priority: 2, tag: 'p-' + t.id + '-' + me.id });
   });
 }
@@ -496,6 +526,9 @@ function saveTask_(me, p) {
   const tasks = readTable_('Tasks');
   const users = readTable_('Users');
   const old = p.id ? findTask_(tasks, p.id, me, true) : null;
+  // نفس الطلب وصل مرتين (إعادة إرسال بعد انقطاع الإنترنت) ← لا تُنشئ نسخة ثانية
+  const cid = String(p.cid || '').slice(0, 40);
+  if (!old && cid) { const dup = tasks.filter(function (x) { return x.cid === cid; })[0]; if (dup) return dup; }
   const title = String(p.title || '').trim().slice(0, 80);
   if (!title) throw new Error('اكتب عنوان المهمة');
   const isPrivate = !!p.private;
@@ -510,10 +543,11 @@ function saveTask_(me, p) {
   const start = validTime_(p.start, '05:00'), end = p.weekly ? '23:59' : validTime_(p.end, '22:00');
   const from = validDate_(p.from), until = validDate_(p.until);
   if (from && until && until < from) throw new Error('تاريخ النهاية قبل تاريخ البداية');
-  if (toMin_(end) === toMin_(start)) throw new Error('وقت البداية والنهاية متساويان');
+  if (!p.weekly && toMin_(end) === toMin_(start)) throw new Error('وقت البداية والنهاية متساويان');
   const interval = p.weekly ? 0 : INTERVALS.indexOf(Number(p.interval)) >= 0 ? Number(p.interval) : 60;
   const t = {
     id: old ? old.id : 't' + rid_(10),
+    cid: old ? (old.cid || '') : cid,
     owner: owner,
     title: title,
     question: String(p.question || '').trim().slice(0, 200),
@@ -542,14 +576,23 @@ function saveTask_(me, p) {
   return t;
 }
 
+/** حذف شخص: مهامه الخاصة تُحذف، ومهامه المشتركة تنتقل للمشرف حتى لا تضيع على الباقين، وسجلّه يُمسح */
 function removeUser_(users, id) {
+  const admin = users.filter(function (u) { return u.admin && u.id !== id; })[0];
   writeTable_('Users', users.filter(function (u) { return u.id !== id; }));
-  const tasks = readTable_('Tasks')
-    .filter(function (t) { return t.owner !== id; })
-    .map(function (t) { t.assignees = t.assignees.filter(function (a) { return a !== id; }); return t; })
-    .filter(function (t) { return t.assignees.length; });
+  const tasks = readTable_('Tasks').map(function (t) {
+    t.assignees = t.assignees.filter(function (a) { return a !== id; });
+    if (t.owner === id) {
+      if (t.private || !admin || !t.assignees.length) return null;
+      t.owner = admin.id;
+    }
+    return t;
+  }).filter(function (t) { return t && t.assignees.length; });
   writeTable_('Tasks', tasks);
-  PropertiesService.getScriptProperties().deleteProperty('PQ_' + id);
+  const props = PropertiesService.getScriptProperties();
+  props.deleteProperty('PQ_' + id);
+  props.deleteProperty('NS_' + id);
+  compactResponses_(now_());
 }
 
 function findTask_(tasks, id, me, forEdit) {
@@ -570,9 +613,9 @@ function boot_(me) {
   const responses = readResponses_(addDays_(n.date, -CONFIG.HISTORY_DAYS))
     .filter(function (r) { return ids[r.taskId]; })
     .map(function (r) { return [r.date, r.taskId, r.userId, r.value]; });
-  const state = JSON.parse(PropertiesService.getScriptProperties().getProperty('NOTIFY_STATE') || '{}');
+  const mine = loadUserState_(me.id, n);
   const notif = {};
-  Object.keys(state.m || {}).forEach(function (k) { if (ids[k.split('|')[0]] && state.m[k].d) notif[k] = state.m[k]; });
+  Object.keys(mine).forEach(function (k) { if (ids[k.split('|')[0]]) notif[k] = mine[k]; });
   return {
     appName: CONFIG.APP_NAME, tz: CONFIG.TZ, tick: CONFIG.TICK_MINUTES,
     appUrl: pageUrl_(), today: n.date, dow: n.dow, mins: n.mins, serverNow: n.d.getTime(),
@@ -581,7 +624,8 @@ function boot_(me) {
       devices: (me.subs || []).map(function (s) { return s.endpoint; }), hasPin: !!me.pinHash },
     vapidKey: vapidKeys_().pub,
     users: users.map(function (u) {
-      return { id: u.id, name: u.name, color: u.color, admin: !!u.admin };
+      // on: هل فعّل الإشعارات على جهاز واحد على الأقل (حتى تعرف أن تذكيراتك تصله)
+      return { id: u.id, name: u.name, color: u.color, admin: !!u.admin, on: (u.subs || []).length > 0, paused: !!u.paused };
     }),
     tasks: tasks, responses: responses, notif: notif,
   };
@@ -611,21 +655,69 @@ function writeTable_(name, items) {
   MEMO_[name] = items;
 }
 function normDate_(v) { return v instanceof Date ? Utilities.formatDate(v, CONFIG.TZ, 'yyyy-MM-dd') : String(v); }
-function readResponses_(since) {
+/** السجل يُقرأ من الورقة مرة واحدة لكل طلب، ثم يُحدَّث في الذاكرة مع كل كتابة */
+function allResponses_() {
+  if (MEMO_.resp) return MEMO_.resp;
   const sh = sheet_('Responses'), n = sh.getLastRow();
-  if (n < 2) return [];
-  return sh.getRange(2, 1, n - 1, 5).getValues().map(function (r, i) {
+  const rows = n < 2 ? [] : sh.getRange(2, 1, n - 1, 5).getValues().map(function (r, i) {
     return { row: i + 2, date: normDate_(r[0]), taskId: String(r[1]), userId: String(r[2]), value: String(r[3]), ts: Number(r[4]) || 0 };
-  }).filter(function (r) { return r.date && r.value && (!since || r.date >= since); });
+  });
+  return (MEMO_.resp = rows);
+}
+function readResponses_(since) {
+  return allResponses_().filter(function (r) { return r.date && r.value && (!since || r.date >= since); });
 }
 function setResponse_(date, taskId, userId, value, prev) {
-  const sh = sheet_('Responses');
+  const sh = sheet_('Responses'), all = allResponses_(), ts = Date.now();
   if (prev) {
-    if (!value) sh.deleteRow(prev.row);
-    else sh.getRange(prev.row, 4, 1, 2).setValues([[value, Date.now()]]);
+    if (!value) {
+      // تفريغ الصف أسرع وأأمن من حذفه، والتنظيف اليومي يزيل الفراغات
+      sh.getRange(prev.row, 1, 1, 5).clearContent();
+      prev.date = ''; prev.value = '';
+    } else {
+      sh.getRange(prev.row, 4, 1, 2).setValues([[value, ts]]);
+      prev.value = value; prev.ts = ts;
+    }
   } else if (value) {
-    sh.appendRow([date, taskId, userId, value, Date.now()]);
+    sh.appendRow([date, taskId, userId, value, ts]);
+    all.push({ row: sh.getLastRow(), date: date, taskId: taskId, userId: userId, value: value, ts: ts });
   }
+}
+/** تنظيف يومي: يحذف سجل المهام والأشخاص المحذوفين والتكرار، وينقل القديم جداً إلى «Archive» */
+function compactResponses_(n) {
+  const sh = sheet_('Responses'), last = sh.getLastRow();
+  if (last < 2) return;
+  const rows = sh.getRange(2, 1, last - 1, 5).getValues();
+  const tasks = {}, users = {};
+  readTable_('Tasks').forEach(function (t) { tasks[t.id] = 1; });
+  readTable_('Users').forEach(function (u) { users[u.id] = 1; });
+  const cutoff = addDays_(n.date, -CONFIG.KEEP_DAYS), keep = {}, old = [];
+  rows.forEach(function (r) {
+    const row = [normDate_(r[0]), String(r[1]), String(r[2]), String(r[3]), Number(r[4]) || 0];
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(row[0]) || !row[3] || !tasks[row[1]] || !users[row[2]]) return;
+    if (row[0] < cutoff) { old.push(row); return; }
+    const k = row[0] + '|' + row[1] + '|' + row[2];
+    if (!keep[k] || keep[k][4] <= row[4]) keep[k] = row;
+  });
+  const out = Object.keys(keep).map(function (k) { return keep[k]; })
+    .sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[4] - b[4]; });
+  if (!old.length && out.length === rows.length) return;   // لا شيء يحتاج تنظيفاً
+  if (old.length) {
+    const ss = ss_(), ar = ss.getSheetByName('Archive') || ss.insertSheet('Archive');
+    if (ar.getLastRow() === 0) { ar.getRange(1, 1, 1, 5).setValues([SHEETS.Responses]).setFontWeight('bold'); ar.getRange('A:C').setNumberFormat('@'); }
+    ar.getRange(ar.getLastRow() + 1, 1, old.length, 5).setValues(old);
+  }
+  // كتابة واحدة للنطاق كله (السجل الجديد ثم صفوف فارغة) حتى لا يُقرأ فارغاً في منتصف العملية
+  while (out.length < rows.length) out.push(['', '', '', '', '']);
+  sh.getRange(2, 1, rows.length, 5).setValues(out);
+  delete MEMO_.resp;
+}
+function maintain_(n) {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('MAINT') === n.date) return;
+  props.setProperty('MAINT', n.date);
+  compactResponses_(n);
+  saveState_(loadState_(n));   // يحذف حالات التذكير القديمة
 }
 function newUser_(name, admin, i) {
   return { id: 'u' + rid_(8), name: name, token: rid_(24), subs: [],
@@ -664,14 +756,38 @@ function inWindow_(t, mins) {
   const s = toMin_(t.start), e = toMin_(t.end);
   return e >= s ? (mins >= s && mins <= e) : (mins >= s || mins <= e);
 }
-/** حالة التذكيرات لكل مهمة/شخص مربوطة بيوم المهمة (d)، وتُحذف القديمة */
+/** حالة التذكيرات لكل مهمة/شخص {c: العدد، l: آخر إرسال، z: مؤجلة، d: يوم المهمة}
+ *  تُحفظ لكل شخص في خاصية مستقلة NS_<id> (حد Google ٩ كيلوبايت للخاصية الواحدة) */
 function loadState_(n) {
-  let st = JSON.parse(PropertiesService.getScriptProperties().getProperty('NOTIFY_STATE') || '{}');
-  if (!st.m) st = { m: {} };
-  const yest = addDays_(n.date, -1);
-  Object.keys(st.m).forEach(function (k) { if (!st.m[k].d || st.m[k].d < yest) delete st.m[k]; });
-  delete st.date;
-  return st;
+  const all = PropertiesService.getScriptProperties().getProperties();
+  const m = {}, yest = addDays_(n.date, -1);
+  const merge = function (obj) {
+    Object.keys(obj || {}).forEach(function (k) { const s = obj[k]; if (s && s.d && s.d >= yest) m[k] = s; });
+  };
+  if (all.NOTIFY_STATE) { try { merge(JSON.parse(all.NOTIFY_STATE).m); } catch (e) {} }   // الصيغة القديمة
+  const keys = Object.keys(all).filter(function (k) { return k.indexOf('NS_') === 0; });
+  keys.forEach(function (k) { try { merge(JSON.parse(all[k])); } catch (e) {} });
+  return { m: m, legacy: !!all.NOTIFY_STATE, keys: keys };
+}
+function saveState_(state) {
+  const props = PropertiesService.getScriptProperties();
+  const by = {}, out = {};
+  (state.keys || []).forEach(function (k) { by[k] = {}; });
+  Object.keys(state.m).forEach(function (k) { const pk = 'NS_' + k.split('|')[1]; (by[pk] = by[pk] || {})[k] = state.m[k]; });
+  Object.keys(by).forEach(function (pk) { out[pk] = JSON.stringify(by[pk]); });
+  if (Object.keys(out).length) props.setProperties(out);
+  if (state.legacy) props.deleteProperty('NOTIFY_STATE');
+}
+function loadUserState_(uid, n) {
+  const props = PropertiesService.getScriptProperties();
+  const m = {}, yest = addDays_(n.date, -1);
+  const merge = function (obj) {
+    Object.keys(obj || {}).forEach(function (k) { const s = obj[k]; if (k.split('|')[1] === uid && s && s.d && s.d >= yest) m[k] = s; });
+  };
+  const legacy = props.getProperty('NOTIFY_STATE');
+  if (legacy) { try { merge(JSON.parse(legacy).m); } catch (e) {} }
+  try { merge(JSON.parse(props.getProperty('NS_' + uid) || '{}')); } catch (e) {}
+  return m;
 }
 function answeredMap_(tasks, n) {
   const byId = {};

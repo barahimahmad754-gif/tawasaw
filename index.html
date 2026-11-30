@@ -31,6 +31,8 @@
   --yes:#4ade80; --yes-bg:#123222; --no:#fb7185; --no-bg:#3b1820; --wait:#facc15; --shadow:none;
 }}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+button,a,label,.chip,.day{touch-action:manipulation}
+html.locked,html.locked body{overflow:hidden}
 html,body{margin:0;background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans Arabic",system-ui,sans-serif;font-size:16px;line-height:1.55;-webkit-text-size-adjust:100%;overflow-x:hidden}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer;border:0;background:none;padding:0}
@@ -163,7 +165,7 @@ input[type=time]::-webkit-date-and-time-value{text-align:center}
 .btn.small{padding:9px 14px;font-size:14px;border-radius:12px}
 .btn.block{width:100%}
 .copy{display:flex;gap:8px}
-.copy .inp{direction:ltr;text-align:left;font-size:13px;font-family:ui-monospace,monospace}
+.copy .inp{direction:ltr;text-align:left;font-size:16px;font-family:ui-monospace,monospace}
 .steps{counter-reset:s;list-style:none;padding:0;margin:0}
 .steps li{counter-increment:s;position:relative;padding-inline-start:36px;margin-bottom:12px;font-size:14px}
 .steps li::before{content:counter(s);position:absolute;inset-inline-start:0;top:0;width:24px;height:24px;border-radius:8px;background:var(--gold-soft);display:grid;place-items:center;font-weight:700;font-size:12.5px}
@@ -213,6 +215,8 @@ input[type=time]::-webkit-date-and-time-value{text-align:center}
 @keyframes spin{to{transform:rotate(360deg)}}
 .sync{position:fixed;top:calc(10px + env(safe-area-inset-top));left:12px;z-index:30;width:8px;height:8px;border-radius:50%;background:#f3d38b;opacity:0;transition:opacity .3s}
 .sync.on{opacity:.9;animation:pulse 1s ease-in-out infinite}
+.sync.off{opacity:.9;background:#fb7185}
+.banner .muted{display:block;font-size:13px}
 @keyframes pulse{50%{transform:scale(1.6);opacity:.4}}
 .confetti{position:fixed;inset:0;pointer-events:none;z-index:80;overflow:hidden}
 .confetti span{position:absolute;top:-40px;font-size:24px;animation:fall 2.6s ease-in forwards}
@@ -228,9 +232,9 @@ input[type=time]::-webkit-date-and-time-value{text-align:center}
 <script>
 /* ===================== إعدادات ===================== */
 const API_URL = 'https://script.google.com/macros/s/AKfycby2zsP42IgnqD-mVc5RQ3QBupvbn52DLl2cHbn3by-v-D5OS59VXj1sQExTmG9gXJ4/exec';
-const IN_GAS = !!(window.google && google.script && google.script.run);
 const CACHE_KEY = 'tawasaw_boot_v2';
-const APP_VERSION = '٢٩ نوفمبر — تعديل الأيام الماضية';
+const OUTBOX_KEY = 'tawasaw_outbox';
+const APP_VERSION = '٣٠ نوفمبر — مراجعة شاملة';
 
 const DAY_FULL = ['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 const DAY_SHORT = ['ح','ن','ث','ر','خ','ج','س'];
@@ -260,7 +264,7 @@ const QUOTES = [
 ];
 
 /* ===================== حالة ===================== */
-let TOKEN = '', B = null, VIEW = 'today', BOOT_AT = 0, R = {}, E = null, BUSY = false, ANS_N = 0, STARTED = false;
+let TOKEN = '', B = null, VIEW = 'today', R = {}, E = null, BUSY = false, STARTED = false, SKEW = 0, LAST_SYNC = 0, STALE = false, OFFLINE = false;
 let PUSH = { state: 'unknown' };
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -272,20 +276,22 @@ const haptic = () => { try { navigator.vibrate && navigator.vibrate(12); } catch
 const store = { get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }, set(k, v){ try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch(e){} } };
 
 /* ===================== الاتصال ===================== */
-function call(action, payload){
-  if (!IN_GAS) {
-    return fetch(API_URL, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({token:TOKEN, action, payload: payload || {}})})
-      .then(r => r.text(), () => { throw new Error('تعذّر الاتصال — تأكد من الإنترنت'); })
-      .then(txt => { let r; try { r = JSON.parse(txt); } catch(e){ throw new Error('رد غير متوقع من الخادم'); } if (!r.ok) throw new Error(r.error); return r.data; });
-  }
-  return new Promise((resolve, reject) => {
-    google.script.run
-      .withSuccessHandler(txt => { const r = JSON.parse(txt); r.ok ? resolve(r.data) : reject(new Error(r.error)); })
-      .withFailureHandler(err => reject(new Error((err && err.message) || 'تعذّر الاتصال')))
-      .api(TOKEN, action, payload || {});
-  });
+/** خطأ في الشبكة (يُعاد إرساله تلقائياً) — بخلاف خطأ من الخادم مثل «الرمز غير صحيح» */
+const netErr = m => Object.assign(new Error(m || 'تعذّر الاتصال — تأكد من الإنترنت'), {net: true});
+function call(action, payload, ms){
+  const ctl = window.AbortController ? new AbortController() : null;
+  const timer = ctl && setTimeout(() => ctl.abort(), ms || 30000);
+  return fetch(API_URL, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, signal: ctl ? ctl.signal : undefined,
+      body: JSON.stringify({token:TOKEN, action, payload: payload || {}})})
+    .then(r => r.text())
+    .then(txt => {
+      let r; try { r = JSON.parse(txt); } catch(e){ throw netErr('الخادم لم يرد كما ينبغي — سنعيد المحاولة'); }
+      if (!r.ok) throw Object.assign(new Error(r.error), {net: !!r.retry});
+      return r.data;
+    }, () => { throw netErr(); })
+    .finally(() => clearTimeout(timer));
 }
-function syncing(on){ $('#sync').classList.toggle('on', !!on); }
+function syncing(on){ $('#sync').classList.toggle('on', !!on); $('#sync').classList.toggle('off', !on && OFFLINE); }
 function toast(msg, err){
   document.querySelectorAll('.toast').forEach(t => t.remove());
   const t = document.createElement('div'); t.className = 'toast' + (err ? ' err' : ''); t.textContent = msg;
@@ -305,7 +311,17 @@ function dowOf(d){ return new Date(d + 'T12:00:00Z').getUTCDay(); }
 function dateIn(tz, ts){ try { return new Date(ts == null ? Date.now() : ts).toLocaleDateString('en-CA', {timeZone: tz}); } catch(e){ return new Date(ts || Date.now()).toISOString().slice(0,10); } }
 function toMin(s){ const [h,m] = String(s||'0:0').split(':').map(Number); return h*60 + (m||0); }
 function fmtTime(s){ if(!s) return ''; let [h,m] = s.split(':').map(Number); const ap = h < 12 ? 'ص' : 'م'; h = h % 12 || 12; return '⁦' + ar(h) + ':' + ar(pad(m)).padStart(2,'٠') + '⁩ ' + ap; }
-function nowMins(){ return B.mins + Math.floor((Date.now() - BOOT_AT) / 60000); }
+/** الوقت الآن بتوقيت التطبيق (الرياض) مصحَّحاً بساعة الخادم — يبقى صحيحاً بعد منتصف الليل */
+const TZF = {};
+function tzNow(){
+  const tz = (B && B.tz) || 'Asia/Riyadh', ts = Date.now() + SKEW;
+  try {
+    const f = TZF[tz] || (TZF[tz] = new Intl.DateTimeFormat('en-CA', {timeZone: tz, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23'}));
+    const o = {}; f.formatToParts(new Date(ts)).forEach(p => o[p.type] = p.value);
+    return {date: o.year + '-' + o.month + '-' + o.day, mins: (Number(o.hour) % 24) * 60 + Number(o.minute)};
+  } catch(e){ const d = new Date(ts + 3 * 3600000); return {date: d.toISOString().slice(0,10), mins: d.getUTCHours() * 60 + d.getUTCMinutes()}; }
+}
+function nowMins(){ return tzNow().mins; }
 function fmtDur(min){ min = Math.max(1, Math.round(min)); if (min < 60) return ar(min) + ' د'; const h = Math.floor(min/60), m = min % 60; return ar(h) + ' س' + (m ? ' ' + ar(m) + ' د' : ''); }
 function daysText(days){
   const s = [...days].sort().join(',');
@@ -317,16 +333,24 @@ const intervalText = i => (INTERVALS.find(x => x[0] === i) || [0,'كل ٤ ساع
 
 /* ===================== بيانات ===================== */
 function applyBoot(data, savedAt){
-  B = data; BOOT_AT = savedAt || Date.now(); R = {};
+  const at = savedAt || Date.now();
+  if (!savedAt) { store.set(CACHE_KEY, JSON.stringify({at, b: data})); LAST_SYNC = at; OFFLINE = false; }
+  B = data; R = {};
+  SKEW = B.serverNow ? B.serverNow - at : 0;
+  B.today = tzNow().date;        // النسخة المحفوظة من أمس تصلح لليوم أيضاً
+  B.notif = B.notif || {};
   B.responses.forEach(([d,t,u,v]) => R[d+'|'+t+'|'+u] = v);
-  if (!savedAt) store.set(CACHE_KEY, JSON.stringify({at: BOOT_AT, b: B}));
+  applyLocal();
   store.set('tawasaw_token', TOKEN);
   render();
 }
-function refresh(){
-  if (!TOKEN || ANS_N || BUSY || E) return;
+function refresh(force){
+  if (!TOKEN || OUT.length || BUSY || E) return;
+  if (!force && Date.now() - LAST_SYNC < 15000) return;
+  if (refresh.on) return; refresh.on = true;
   syncing(true);
-  call('boot').then(d => { if (!ANS_N && !E) applyBoot(d); }, () => {}).finally(() => syncing(false));
+  call('boot').then(d => { if (!OUT.length && !E) applyBoot(d); else STALE = true; }, e => { if (e.net) { OFFLINE = true; } })
+    .finally(() => { refresh.on = false; syncing(false); });
 }
 const user = id => B.users.find(u => u.id === id) || {id, name:'عضو محذوف', color:'#888'};
 const weekStart = d => addDays(d, -dowOf(d)); // الأسبوع يبدأ الأحد
@@ -340,6 +364,20 @@ const val = (t, uid, d) => R[keyDay(t, d) + '|' + t.id + '|' + uid] || '';
 const inRange = (t, d) => (!t.from || d >= t.from) && (!t.until || d <= t.until);
 const isToday = t => { const d = taskDate(t); return t.active !== false && t.days.includes(dowOf(d)) && inRange(t, d); };
 const startOf = t => { const c = dateIn(B.tz, t.created || 0); return t.from && t.from > c ? t.from : c; };
+/** آخر يوم يُحسب في الإحصاء (اليوم، أو تاريخ انتهاء المهمة إن انتهت) */
+const lastOf = t => t.until && t.until < B.today ? t.until : B.today;
+/** مرحلة التذكير الآن: ٠ وقتها الآن، ١ لم يبدأ بعد، ٢ انتهى وقتها */
+function phase(t){
+  const m = nowMins(), s = toMin(t.start), e = t.weekly ? 1439 : toMin(t.end);
+  if (overnight(t)) return m >= s || m <= e ? 0 : 1;
+  return m < s ? 1 : m <= e ? 0 : 2;
+}
+/** كم دقيقة بقيت على نهاية وقت المهمة */
+function remaining(t){
+  const m = nowMins(), e = t.weekly ? 1439 : toMin(t.end);
+  return overnight(t) ? (m <= e ? e - m : e + 1440 - m) : e - m;
+}
+const byUrgency = (a, b) => phase(a) - phase(b) || (phase(a) === 1 ? toMin(a.start) - toMin(b.start) : remaining(a) - remaining(b));
 function fmtDate(d){ try { return new Intl.DateTimeFormat('ar-SA-u-ca-gregory', {weekday:'long', day:'numeric', month:'long', timeZone:'UTC'}).format(new Date(d + 'T12:00:00Z')); } catch(e){ return d; } }
 const nextSunday = () => addDays(B.today, 7 - dowOf(B.today));
 const nextMonth = () => { const [y, m] = B.today.split('-').map(Number); return m === 12 ? (y + 1) + '-01-01' : y + '-' + pad(m + 1) + '-01'; };
@@ -350,15 +388,17 @@ function avatar(u, sm){ return `<div class="avatar${sm?' sm':''}" style="backgro
 const initial = n => { const c = Array.from(String(n || '?').trim())[0] || '?'; return /[أإآٱ]/.test(c) ? 'ا' : c; };
 
 function streak(t, uid){
-  const created = startOf(t);
+  const created = startOf(t), last = lastOf(t);
   if (t.weekly) {
-    let w = weekStart(B.today), s = 0;
-    if (val(t, uid, w) !== 'yes') w = addDays(w, -7);
+    let w = weekStart(last), s = 0;
+    if (val(t, uid, w) !== 'yes' && w === weekStart(B.today)) w = addDays(w, -7);
     for (let i = 0; i < 60 && w >= weekStart(created); i++, w = addDays(w, -7)) { if (val(t, uid, w) === 'yes') s++; else break; }
     return s;
   }
-  let d = B.today, s = 0;
-  if (val(t, uid, d) !== 'yes') d = addDays(d, -1);
+  // اليوم (أو ليلة الوتر الجارية) لا يكسر السلسلة ما دام وقته لم ينتهِ
+  let d = last, s = 0;
+  const cur = taskDate(t);
+  while (d >= cur && d > created && !val(t, uid, d)) d = addDays(d, -1);
   for (let i = 0; i < 400 && d >= created; i++, d = addDays(d, -1)){
     if (!t.days.includes(dowOf(d))) continue;
     if (val(t, uid, d) === 'yes') s++; else break;
@@ -366,23 +406,24 @@ function streak(t, uid){
   return s;
 }
 function statsFor(t, uid, span){
-  const created = startOf(t);
+  const created = startOf(t), last = lastOf(t);
   let sched = 0, yes = 0, best = 0, run = 0;
   if (t.weekly) {
     const cur = weekStart(B.today);
     for (let i = Math.ceil(span / 7) - 1; i >= 0; i--){
       const w = addDays(cur, -7 * i), v = val(t, uid, w);
-      if (addDays(w, 6) < created || (w === cur && !v)) continue;
+      if (addDays(w, 6) < created || w > last || (w === cur && !v)) continue;
       sched++;
       if (v === 'yes'){ yes++; run++; best = Math.max(best, run); } else run = 0;
     }
     return { rate: sched ? Math.round(yes * 100 / sched) : null, best, yes, sched, streak: streak(t, uid) };
   }
+  const curDay = taskDate(t);
   for (let i = span - 1; i >= 0; i--){
     const d = addDays(B.today, -i);
-    if (d < created || !t.days.includes(dowOf(d))) continue;
+    if (d < created || d > last || !t.days.includes(dowOf(d))) continue;
     const v = val(t, uid, d);
-    if (d === B.today && !v) continue;
+    if (d >= curDay && !v) continue;
     sched++;
     if (v === 'yes'){ yes++; run++; best = Math.max(best, run); } else run = 0;
   }
@@ -427,10 +468,18 @@ function render(){
     ${navBtn('tasks','📋','المهام')}${navBtn('settings','⚙️','الإعدادات')}
   </div></nav>`;
   window.scrollTo(0, y);
+  updateBadge(mine);
+}
+/** رقم على أيقونة التطبيق = المهام التي حان وقتها ولم تُسجَّل */
+function updateBadge(mine){
+  if (!('setAppBadge' in navigator)) return;
+  const n = (mine || myToday()).filter(t => !val(t, B.me.id) && !isSnoozed(t) && phase(t) !== 1).length;
+  try { (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); } catch(e){}
 }
 const navBtn = (v, i, l) => `<button class="${VIEW===v?'on':''}" data-act="nav" data-v="${v}"><span>${i}</span>${l}</button>`;
 
 function bannerHTML(){
+  if (OFFLINE && OUT.length) return `<div class="banner">📶<div class="grow"><b>لا يوجد اتصال</b><span class="muted">إجاباتك محفوظة على الجوال وتُرسل تلقائياً عند عودة الإنترنت</span></div></div>`;
   if (B.me.paused) return `<div class="banner">⏸️<div class="grow"><b>إشعاراتك موقوفة مؤقتاً</b></div><button class="btn primary small" style="width:auto" data-act="nav" data-v="settings">تفعيل</button></div>`;
   if (PUSH.state === 'off') return `<div class="banner">🔔<div class="grow"><b>فعّل الإشعارات</b><span class="muted">حتى تصلك التذكيرات على هذا الجهاز</span></div><button class="btn primary small" style="width:auto" data-act="enablePush">تفعيل</button></div>`;
   if (PUSH.state === 'ios-install') return `<div class="banner">📲<div class="grow"><b>أضف التطبيق للشاشة الرئيسية</b><span class="muted">لتصلك الإشعارات على iPhone</span></div><button class="btn primary small" style="width:auto" data-act="nav" data-v="settings">كيف؟</button></div>`;
@@ -452,6 +501,7 @@ function nextText(t){
 }
 function pchip(t, id){
   const u = user(id), v = val(t, id);
+  if (!v && u.on === false) return `<button class="pchip wait" data-act="noPush" data-u="${id}" title="لم يفعّل الإشعارات">${avatar(u, true)}${esc(u.name)} 🔕</button>`;
   if (!v) return `<button class="pchip wait" data-act="nudge" data-id="${t.id}" data-u="${id}" title="نبّهه">${avatar(u, true)}${esc(u.name)} 👋</button>`;
   return `<span class="pchip ${v}">${avatar(u, true)}${esc(u.name)} ${v === 'yes' ? '✅' : '✖'}</span>`;
 }
@@ -475,8 +525,8 @@ function taskCard(t){
 function viewToday(){
   if (!B.tasks.length) return `<div class="section"><div class="card empty"><b>🌱</b><div class="t" style="color:var(--ink)">ابدأ أول مهمة</div>اختر اقتراحاً أو اضغط +</div>${presetsHTML()}</div>`;
   const mine = myToday();
-  const order = (a, b) => toMin(a.end) - toMin(b.end);
-  const pending = mine.filter(t => !val(t, B.me.id) && !isSnoozed(t)).sort(order), done = mine.filter(t => val(t, B.me.id)), later = mine.filter(isSnoozed);
+  // ما حان وقته أولاً (الأقرب انتهاءً)، ثم ما لم يبدأ، ثم ما فات وقته
+  const pending = mine.filter(t => !val(t, B.me.id) && !isSnoozed(t)).sort(byUrgency), done = mine.filter(t => val(t, B.me.id)), later = mine.filter(isSnoozed);
   const watching = B.tasks.filter(t => isToday(t) && !t.assignees.includes(B.me.id));
   const q = QUOTES[(dowOf(B.today) + Number(B.today.slice(-2))) % QUOTES.length];
   return `<div class="section">
@@ -509,9 +559,9 @@ function tasksOn(d){
 function pastSheet(){
   const d = PAST, list = tasksOn(d);
   const label = i => i === 0 ? 'أمس' : i === 1 ? 'قبل أمس' : DAY_FULL[dowOf(pastDays()[i])];
-  $('#sheet').innerHTML = `<div class="sheet-wrap"><div class="sheet-bg" data-act="past-close"></div><div class="sheet" role="dialog" aria-modal="true">
+  setSheet(`<div class="sheet-wrap"><div class="sheet-bg" data-act="close"></div><div class="sheet" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
-    <div class="sheet-head"><h2>📝 تسجيل يوم سابق</h2><button class="icon-btn" data-act="past-close" aria-label="إغلاق">✕</button></div>
+    <div class="sheet-head"><h2>📝 تسجيل يوم سابق</h2><button class="icon-btn" data-act="close" aria-label="إغلاق">✕</button></div>
     <div class="chips" style="margin-bottom:12px">${pastDays().map((x, i) => `<button class="chip ${x === d ? 'on' : ''}" data-act="past-day" data-v="${x}">${label(i)}</button>`).join('')}</div>
     <p class="summary-text" style="margin:0 0 10px">${esc(fmtDate(d))}</p>
     ${!list.length ? '<div class="card empty"><b>🌤️</b>لا مهام لك في هذا اليوم</div>' : `<div class="card">${list.map(t => { const v = val(t, B.me.id, d); return `<div class="drow">
@@ -520,7 +570,7 @@ function pastSheet(){
       <button class="icon-btn" style="${v === 'yes' ? 'background:var(--yes-bg);color:var(--yes)' : ''}" data-act="past-ans" data-id="${t.id}" data-v="${v === 'yes' ? '' : 'yes'}" aria-label="نعم">✓</button>
       <button class="icon-btn" style="${v === 'no' ? 'background:var(--no-bg);color:var(--no)' : ''}" data-act="past-ans" data-id="${t.id}" data-v="${v === 'no' ? '' : 'no'}" aria-label="لا">✗</button></div>`; }).join('')}</div>`}
     <p class="hint">اضغط ✓ أو ✗ للتسجيل، واضغطه مرة ثانية لإلغائه.</p>
-  </div></div>`;
+  </div></div>`);
 }
 function presetsHTML(){
   return `<div class="presets">${PRESETS.map((p, i) => `<button class="preset" data-act="preset" data-i="${i}">${p.emoji} ${esc(p.title)}</button>`).join('')}</div>`;
@@ -537,7 +587,7 @@ function viewTasks(){
         <div class="emo s">${esc(t.emoji)}</div>
         <div class="grow" ${edit ? `data-act="editTask" data-id="${t.id}" style="cursor:pointer"` : ''}>
           <div class="t" style="font-size:14.5px">${esc(t.title)}${safeLink(t.link) ? ' 🔗' : ''}</div>
-          <div class="s">${t.from && t.from > B.today ? '⏳ تبدأ ' + esc(fmtDate(t.from)) + ' · ' : ''}${t.until && t.until < B.today ? '🏁 انتهت · ' : ''}${t.weekly ? '📅 أسبوعية · ' : ''}${esc(who)} · ${daysText(t.days)} · ${fmtTime(t.start)}–${fmtTime(t.end)}</div>
+          <div class="s">${t.active === false ? '⏸ موقوفة · ' : ''}${t.from && t.from > B.today ? '⏳ تبدأ ' + esc(fmtDate(t.from)) + ' · ' : ''}${t.until && t.until < B.today ? '🏁 انتهت · ' : ''}${t.weekly ? '📅 أسبوعية · ' : ''}${esc(who)} · ${daysText(t.days)} · ${t.weekly ? 'يذكّرك ' + fmtTime(t.start) : fmtTime(t.start) + '–' + fmtTime(t.end)}</div>
         </div>
         ${edit ? `<label class="switch" title="تفعيل"><input type="checkbox" data-act="toggleTask" data-id="${t.id}" ${t.active !== false ? 'checked' : ''}><i></i></label>` : `<span class="s">من ${esc(user(t.owner).name)}</span>`}
       </div>`; }).join('')}</div>`}
@@ -568,20 +618,20 @@ function viewStats(){
   </div>`;
 }
 function heatHTML(t, uid){
-  const created = startOf(t); let cells = '';
+  const created = startOf(t), last = lastOf(t), curDay = taskDate(t); let cells = '';
   if (t.weekly) {
     const cur = weekStart(B.today);
     for (let i = 3; i >= 0; i--){
       const w = addDays(cur, -7 * i), v = val(t, uid, w);
-      const c = v === 'yes' ? 'y' : v === 'no' ? 'n' : addDays(w, 6) < created ? 'x' : i === 0 ? '' : 'm';
+      const c = v === 'yes' ? 'y' : v === 'no' ? 'n' : addDays(w, 6) < created || w > last ? 'x' : i === 0 ? '' : 'm';
       cells += `<i class="${c}${i === 0 ? ' today' : ''}" title="أسبوع ${w}"></i>`;
     }
     return `<div class="heat" style="grid-template-columns:repeat(4,1fr)">${cells}</div>`;
   }
   for (let i = 27; i >= 0; i--){
     const d = addDays(B.today, -i), v = val(t, uid, d);
-    const sched = d >= created && t.days.includes(dowOf(d));
-    const c = v === 'yes' ? 'y' : v === 'no' ? 'n' : !sched ? 'x' : d === B.today ? '' : 'm';
+    const sched = d >= created && d <= last && t.days.includes(dowOf(d));
+    const c = v === 'yes' ? 'y' : v === 'no' ? 'n' : !sched ? 'x' : d >= curDay ? '' : 'm';
     cells += `<i class="${c}${i === 0 ? ' today' : ''}" title="${d}"></i>`;
   }
   return `<div class="heat">${cells}</div>`;
@@ -604,7 +654,8 @@ function viewSettings(){
 
     <div class="stitle"><h2>👥 الأصحاب</h2><small>${ar(B.users.length)}</small></div>
     <div class="card">
-      ${B.users.map(u => `<div class="member">${avatar(u, true)}<div class="grow"><b>${esc(u.name)}</b>${u.id === me.id ? ' <span class="muted">(أنت)</span>' : ''}</div>
+      ${B.users.map(u => `<div class="member">${avatar(u, true)}<div class="grow"><b>${esc(u.name)}</b>${u.id === me.id ? ' <span class="muted">(أنت)</span>' : ''}
+          ${u.id !== me.id && u.on === false ? '<div class="s">🔕 لم يفعّل الإشعارات بعد — لن تصله التذكيرات</div>' : u.id !== me.id && u.paused ? '<div class="s">⏸️ أوقف إشعاراته مؤقتاً</div>' : ''}</div>
         ${me.admin && u.id !== me.id ? `<button class="icon-btn" data-act="rmUser" data-id="${u.id}" aria-label="حذف">🗑️</button>` : ''}</div>`).join('')}
       <p class="hint">لإضافة صاحبك: أرسل له رابط التطبيق، فيضغط «أنا جديد» ويختار اسمه ورمزه.</p>
       <div style="margin-top:8px" class="copy"><input class="inp" id="applink" readonly value="${esc(B.appUrl)}"><button class="btn ghost small" data-act="share">مشاركة</button></div>
@@ -620,13 +671,17 @@ function viewSettings(){
 /* ===================== الإشعارات ===================== */
 const IS_IOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
-const SW_OK = !IN_GAS && 'serviceWorker' in navigator;
+const SW_OK = 'serviceWorker' in navigator && location.protocol === 'https:';
 const PUSH_OK = SW_OK && 'PushManager' in window && 'Notification' in window;
 const swReg = () => navigator.serviceWorker.register('sw.js', {updateViaCache: 'none'});
 function b64ToBytes(s){ s = s.replace(/-/g,'+').replace(/_/g,'/'); s += '='.repeat((4 - s.length % 4) % 4); return Uint8Array.from(atob(s), c => c.charCodeAt(0)); }
 async function saveCfg(token){
   if (!SW_OK) return;
-  try { const c = await caches.open('tawasaw-cfg'); token ? await c.put('/__tawasaw_cfg', new Response(JSON.stringify({api: API_URL, token}))) : await c.delete('/__tawasaw_cfg'); } catch(e){}
+  try {
+    const c = await caches.open('tawasaw-cfg');
+    if (token) await c.put('/__tawasaw_cfg', new Response(JSON.stringify({api: API_URL, token})));
+    else { await c.delete('/__tawasaw_cfg'); await c.delete('/__tawasaw_since'); }
+  } catch(e){}
 }
 async function syncPush(){
   if (!PUSH_OK) { PUSH.state = IS_IOS && !IS_STANDALONE ? 'ios-install' : 'unsupported'; return; }
@@ -634,11 +689,20 @@ async function syncPush(){
     await saveCfg(TOKEN);
     const reg = await swReg();
     if (Notification.permission === 'denied') { PUSH.state = 'denied'; return; }
-    const sub = await reg.pushManager.getSubscription();
+    let sub = await reg.pushManager.getSubscription();
+    // الإذن موجود لكن الاشتراك سقط (يحدث أحياناً في iPhone) ← نعيده بصمت
+    if (!sub && Notification.permission === 'granted') {
+      try { await navigator.serviceWorker.ready; sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64ToBytes(B.vapidKey)}); } catch(e){ sub = null; }
+    }
     if (!sub) { PUSH.state = 'off'; return; }
     PUSH.state = 'on';
     if (!B.me.devices.includes(sub.endpoint)) { const d = await call('subscribe', {endpoint: sub.endpoint}); B.me.devices = d.me.devices; }
-  } catch(e){ PUSH.state = 'off'; }
+  } catch(e){ PUSH.state = PUSH.state === 'on' ? 'on' : 'off'; }
+}
+/** إغلاق إشعار المهمة من الشاشة بعد تسجيلها داخل التطبيق */
+function closeNotifs(taskId){
+  if (!SW_OK) return;
+  navigator.serviceWorker.getRegistration().then(r => r && r.getNotifications({tag: 'task-' + taskId})).then(l => (l || []).forEach(n => n.close())).catch(() => {});
 }
 async function enablePush(){
   if (PUSH.state === 'ios-install') { VIEW = 'settings'; return render(); }
@@ -683,10 +747,10 @@ function renderEditor(first){
   const modeHint = E.mode === 'me' ? 'مهمة فردية: لا يراها أحد غيرك، والتذكير لك وحدك.'
     : E.mode === 'all' ? (B.users.length > 1 ? 'مهمة جماعية: لك ولكل أصحابك — ومن ينضم لاحقاً يُضاف تلقائياً. كل واحد يُذكَّر بمفرده ويرى حالة الباقين.' : 'مهمة جماعية: أصحابك يُضافون إليها تلقائياً عند انضمامهم للتطبيق.')
     : 'اختر من تشمله المهمة — يمكنك أن تكلّف صاحبك وحده دون نفسك.';
-  $('#sheet').innerHTML = `<div class="sheet-wrap"><div class="sheet-bg" data-act="e-close"></div><div class="sheet" role="dialog" aria-modal="true">
+  setSheet(`<div class="sheet-wrap"><div class="sheet-bg" data-act="close"></div><div class="sheet" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
-    <div class="sheet-head"><h2>${E.id ? 'تعديل المهمة' : 'مهمة جديدة'}</h2><button class="icon-btn" data-act="e-close" aria-label="إغلاق">✕</button></div>
-    <div class="field"><div class="title-inp"><button class="emo" data-act="e-emo" aria-label="الرمز">${esc(E.emoji)}</button><input class="inp" data-bind="title" value="${esc(E.title)}" maxlength="80" placeholder="اسم المهمة — مثل: سماع محاضرة"></div>
+    <div class="sheet-head"><h2>${E.id ? 'تعديل المهمة' : 'مهمة جديدة'}</h2><button class="icon-btn" data-act="close" aria-label="إغلاق">✕</button></div>
+    <div class="field"><div class="title-inp"><button class="emo" data-act="e-emo" aria-label="الرمز">${esc(E.emoji)}</button><input class="inp" data-bind="title" value="${esc(E.title)}" maxlength="80" placeholder="اسم المهمة — مثل: سماع محاضرة" enterkeyhint="done"></div>
       ${E._emo ? `<div class="emojis" style="margin-top:8px">${EMOJIS.map(x => `<button class="${E.emoji === x ? 'on' : ''}" data-act="e-set" data-k="emoji" data-v="${x}">${x}</button>`).join('')}</div>` : ''}</div>
     <div class="field"><label>🔗 رابط (اختياري)</label><input class="inp" data-bind="link" value="${esc(E.link || '')}" maxlength="500" inputmode="url" placeholder="رابط محاضرة أو مقطع…" style="direction:ltr;text-align:left"></div>
     <div class="field"><label>لمن المهمة؟</label>
@@ -707,7 +771,7 @@ function renderEditor(first){
       <p class="hint">تذكير واحد في اليوم بهذا الوقت حتى تتمها.</p></div>` : `<div class="row2">
       <div class="field"><label>ذكّرني من</label><input class="inp" type="time" data-bind="start" value="${esc(E.start)}"></div>
       <div class="field"><label>إلى</label><input class="inp" type="time" data-bind="end" value="${esc(E.end)}"></div></div>
-      ${toMin(E.end) < toMin(E.start) ? `<p class="hint" style="margin-top:-6px">🌙 يمتد بعد منتصف الليل حتى ${fmtTime(E.end)} صباح اليوم التالي، ويُحسب لليلة نفسها.</p>` : ''}`}
+      <div id="e-night">${nightHint()}</div>`}
     <div class="field"><label>متى تبدأ؟</label>
       <div class="chips">
         <button class="chip ${!E.from || E.from <= B.today ? 'on' : ''}" data-act="e-from" data-v="now">من اليوم</button>
@@ -735,9 +799,16 @@ function renderEditor(first){
       ${E.id ? `<button class="btn ghost danger" data-act="e-del" aria-label="حذف">🗑️</button>` : ''}
     </div>
     ${E.id && !String(E.id).startsWith('tmp') ? `<button class="btn ghost block" style="margin-top:4px" data-act="testTask">🔔 جرّب إشعار هذه المهمة</button>` : ''}
-  </div></div>`;
+  </div></div>`);
   if (!first) $('.sheet').scrollTop = top;
-  else if (!E.id && !E.title) setTimeout(() => { const i = $('[data-bind="title"]'); if (i) i.focus(); }, 280);
+  else if (!E.id && !E.title) setTimeout(() => { const i = $('[data-bind="title"]'); if (i && E) i.focus(); }, 280);
+}
+function nightHint(){
+  if (!E || E.weekly) return '';
+  const s = toMin(E.start), e = toMin(E.end);
+  if (e < s) return `<p class="hint" style="margin-top:-6px">🌙 يمتد بعد منتصف الليل حتى ${fmtTime(E.end)} صباح اليوم التالي، ويُحسب لليلة نفسها.</p>`;
+  if (e === s) return `<p class="hint" style="margin-top:-6px;color:var(--no)">⚠️ وقت البداية والنهاية متساويان</p>`;
+  return '';
 }
 function previewHTML(){
   const others = E.mode === 'me' ? [] : (E.mode === 'all' ? B.users.map(u => u.id) : E.assignees).filter(id => id !== B.me.id);
@@ -746,26 +817,60 @@ function previewHTML(){
   const ok = E.days.length && (E.weekly || toMin(E.end) !== toMin(E.start));
   const rep = E.interval ? `${intervalText(E.interval)} حتى تجيب` : 'مرة واحدة';
   return `<div class="pv"><div class="pv-top"><img src="icon-192.png" alt="">تواصَوا · الآن</div><b>${esc(E.emoji)} ${esc(E.title || 'اسم المهمة')}</b><p>${esc(msg)}</p>
-      <div class="pv-acts"><span>✅ نعم</span><span>${safeLink(E.link) || (E.link && /\./.test(E.link)) ? '▶️ افتح الرابط' : '❌ لا'}</span></div></div>
+      <div class="pv-acts"><span>${E.weekly ? '✅ أتممتها' : '✅ نعم'}</span><span>${safeLink(E.link) || (E.link && /\./.test(E.link)) ? '▶️ افتح الرابط' : E.weekly ? '⏭ ليس بعد' : '❌ لا'}</span></div></div>
     <p class="summary-text">${!ok ? '⚠️ اختر يوماً واحداً على الأقل، ولا تجعل البداية والنهاية نفس الوقت'
       : E.weekly ? `📅 مرة في الأسبوع · تذكير ${fmtTime(E.start)} (${daysText(E.days)}) حتى تتمها`
       : `📅 ${daysText(E.days)} · من ${fmtTime(E.start)} إلى ${fmtTime(E.end)}${toMin(E.end) < toMin(E.start) ? ' (بعد منتصف الليل)' : ''} · ${rep}`}</p>`;
 }
-function closeEditor(){ E = null; $('#sheet').innerHTML = ''; if (bg.stale) { bg.stale = false; refresh(); } }
+/* ===================== النوافذ المنبثقة ===================== */
+// زر الرجوع في أندرويد يغلق النافذة بدل الخروج من التطبيق، والسحب للأسفل يغلقها أيضاً
+let SKIP_POP = false;
+function setSheet(html){
+  const box = $('#sheet'), was = !!box.firstElementChild;
+  box.innerHTML = html;
+  document.documentElement.classList.add('locked');
+  if (!was) { try { history.pushState({sheet: 1}, ''); } catch(e){} }
+}
+function closeSheet(fromPop){
+  const box = $('#sheet');
+  if (!box.firstElementChild) return;
+  if (fromPop && box.querySelector('[data-force]')) { try { history.pushState({sheet: 1}, ''); } catch(e){} return; }
+  box.innerHTML = ''; document.documentElement.classList.remove('locked');
+  E = null; PAST = null;
+  if (!fromPop && history.state && history.state.sheet) { SKIP_POP = true; history.back(); }
+  if (STALE) { STALE = false; refresh(true); }
+}
+const closeEditor = () => closeSheet();
+window.addEventListener('popstate', () => { if (SKIP_POP) { SKIP_POP = false; return; } closeSheet(true); });
+(function swipeToClose(){
+  const box = document.getElementById('sheet');
+  let s = null;
+  box.addEventListener('touchstart', e => {
+    const sh = e.target.closest('.sheet');
+    if (!sh || sh.querySelector('[data-force]') || !e.target.closest('.sheet-grip,.sheet-head')) return;
+    s = {y: e.touches[0].clientY, sh, dy: 0}; sh.style.transition = 'none';
+  }, {passive: true});
+  box.addEventListener('touchmove', e => { if (!s) return; s.dy = Math.max(0, e.touches[0].clientY - s.y); s.sh.style.transform = `translateY(${s.dy}px)`; }, {passive: true});
+  box.addEventListener('touchend', () => {
+    if (!s) return; const {sh, dy} = s; s = null;
+    sh.style.transition = 'transform .2s';
+    if (dy > 90) { sh.style.transform = 'translateY(100%)'; setTimeout(() => closeSheet(), 180); } else sh.style.transform = '';
+  });
+})();
 
 /* ===================== رمز سري ===================== */
 const PIN_ATTRS = 'type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" style="direction:ltr;text-align:center;letter-spacing:10px;font-size:22px"';
 function pinSheet(force){
   const has = B.me.hasPin;
-  $('#sheet').innerHTML = `<div class="sheet-wrap"><div class="sheet-bg" ${force ? '' : 'data-act="pin-close"'}></div><div class="sheet" role="dialog" aria-modal="true">
+  setSheet(`<div class="sheet-wrap"><div class="sheet-bg" ${force ? '' : 'data-act="close"'}></div><div class="sheet" role="dialog" aria-modal="true" ${force ? 'data-force="1"' : ''}>
     <div class="sheet-grip"></div>
-    <div class="sheet-head"><h2>${has ? 'تغيير الرمز السري' : '🔒 ضع رمزاً سرياً'}</h2>${force ? '' : '<button class="icon-btn" data-act="pin-close" aria-label="إغلاق">✕</button>'}</div>
+    <div class="sheet-head"><h2>${has ? 'تغيير الرمز السري' : '🔒 ضع رمزاً سرياً'}</h2>${force ? '' : '<button class="icon-btn" data-act="close" aria-label="إغلاق">✕</button>'}</div>
     ${force ? '<p class="summary-text" style="margin:0 0 12px">حتى لا يدخل أحد غيرك إلى حسابك. ستحتاجه عند الدخول من أي جهاز.</p>' : ''}
     ${has ? `<div class="field"><label>الرمز الحالي</label><input class="inp" id="pin-old" ${PIN_ATTRS} placeholder="••••"></div>` : ''}
     <div class="row2"><div class="field"><label>الرمز الجديد</label><input class="inp" id="pin-new" ${PIN_ATTRS} placeholder="••••"></div>
     <div class="field"><label>أعد كتابته</label><input class="inp" id="pin-new2" ${PIN_ATTRS} placeholder="••••"></div></div>
     <div class="sheet-actions"><button class="btn primary" data-act="pin-save">حفظ الرمز</button></div>
-  </div></div>`;
+  </div></div>`);
 }
 
 /* ===================== أدوات ===================== */
@@ -785,44 +890,89 @@ function ask(msg, yesLabel){
     w.addEventListener('click', e => { if (e.target.closest('[data-y]')) { w.remove(); res(true); } else if (e.target.closest('[data-n]') || e.target.classList.contains('sheet-bg')) { w.remove(); res(false); } });
   });
 }
+function setAnswer(tk, v, d){
+  const key = keyDay(tk, d) + '|' + tk.id + '|' + B.me.id;
+  if (v) R[key] = v; else delete R[key];
+}
 function answerPast(id, v, d){
   const tk = B.tasks.find(x => x.id === id); if (!tk) return;
-  const key = keyDay(tk, d) + '|' + id + '|' + B.me.id;
-  if (v) R[key] = v; else delete R[key];
+  setAnswer(tk, v, d);
   haptic(); pastSheet(); render();
   bg('answer', {taskId: id, value: v, date: d});
 }
 function answer(id, v){
   if (String(id).startsWith('tmp')) return toast('لحظة… جارٍ حفظ المهمة');
-  const tk = B.tasks.find(x => x.id === id);
-  const key = (tk ? keyDay(tk) : B.today) + '|' + id + '|' + B.me.id;
+  const tk = B.tasks.find(x => x.id === id); if (!tk) return;
+  const d = taskDate(tk);   // يُرسل اليوم مع الإجابة: لو تأخر الإرسال لما بعد منتصف الليل تبقى في يومها
   const left = () => myToday().filter(t => val(t, B.me.id) !== 'yes').length;
   const before = left();
-  if (v) R[key] = v; else delete R[key];
+  setAnswer(tk, v, d);
   haptic(); render();
+  if (v) closeNotifs(id);
   if (v === 'yes' && before === 1 && left() === 0) confetti(); else if (v === 'yes') toast('بارك الله فيك ✅');
-  bg('answer', {taskId: id, value: v});
+  bg('answer', {taskId: id, value: v, date: d});
 }
-/** يرسل التغيير للخادم في الخلفية بالترتيب، والواجهة تتحدث فوراً دون انتظار */
+
+/* ===================== الحفظ في الخلفية (صندوق الصادر) =====================
+ * كل تغيير يظهر فوراً على الشاشة، ويُحفظ في الجوال، ثم يُرسل للخادم بالترتيب.
+ * لو انقطع الإنترنت يبقى محفوظاً ويُعاد إرساله تلقائياً — فلا تضيع إجابة. */
+let OUT = (() => { try { return JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]'); } catch(e){ return []; } })();
+let PUMPING = false, RETRY_T = null, RETRY_N = 0;
+const saveOut = () => store.set(OUTBOX_KEY, OUT.length ? JSON.stringify(OUT) : null);
 function bg(action, payload){
-  ANS_N++; syncing(true);
-  bg.q = (bg.q || Promise.resolve())
-    .then(() => call(action, payload))
-    .then(d => { if (--ANS_N === 0) { syncing(false); if (d && d.me) { if (E) bg.stale = true; else applyBoot(d); } } },
-          e => { ANS_N--; if (!ANS_N) syncing(false); toast('لم يُحفظ: ' + e.message, true); refresh(); });
+  OUT.push({a: action, p: payload, n: 0}); saveOut(); pump();
 }
+/** يعيد تطبيق التغييرات التي لم تُرسل بعد فوق بيانات الخادم أو النسخة المحفوظة */
+function applyLocal(){
+  OUT.forEach(({a, p}) => {
+    if (a === 'answer') { const t = B.tasks.find(x => x.id === p.taskId); if (t) setAnswer(t, p.value, p.date); }
+    else if (a === 'snooze') B.notif[p.taskId + '|' + B.me.id] = {c: 0, l: 0, z: 1, d: p.date};
+    else if (a === 'toggleTask') { const t = B.tasks.find(x => x.id === p.id); if (t) t.active = p.active; }
+    else if (a === 'deleteTask') B.tasks = B.tasks.filter(x => x.id !== p.id);
+    else if (a === 'saveTask') { const old = B.tasks.find(x => p.id ? x.id === p.id : p.cid && x.cid === p.cid); const t = localTask(p, old); if (old) B.tasks[B.tasks.indexOf(old)] = t; else B.tasks.push(t); }
+  });
+}
+async function pump(){
+  if (PUMPING || !OUT.length || !TOKEN) return;
+  PUMPING = true; clearTimeout(RETRY_T); syncing(true);
+  let last = null, lost = false;
+  while (OUT.length) {
+    const it = OUT[0];
+    try { last = await call(it.a, it.p, 45000); OUT.shift(); saveOut(); RETRY_N = 0; if (OFFLINE) { OFFLINE = false; } }
+    catch(e){
+      if (e.net && ++it.n < 25) {     // انقطاع: نحتفظ به ونحاول لاحقاً
+        saveOut(); OFFLINE = true; PUMPING = false; syncing(false);
+        const wait = [3, 8, 20, 45, 90][Math.min(RETRY_N++, 4)] * 1000;
+        RETRY_T = setTimeout(pump, wait);
+        if (RETRY_N === 1) { toast('لا يوجد اتصال — حُفظ على الجوال وسيُرسل تلقائياً 📶'); if (B && !E) render(); }
+        return;
+      }
+      OUT.shift(); saveOut(); last = null; lost = true;
+      if (!(it.a === 'deleteTask' && /غير موجودة/.test(e.message))) toast('لم يُحفظ: ' + e.message, true);
+    }
+  }
+  PUMPING = false; syncing(false);
+  if (last && last.me) { if (E || PAST) STALE = true; else applyBoot(last); }
+  else if (lost) refresh(true);
+}
+window.addEventListener('online', () => { RETRY_N = 0; pump(); });
 /** نسخة محلية فورية من المهمة بعد الحفظ (قبل رد الخادم) */
 function localTask(p, old){
   const owner = old ? old.owner : B.me.id;
-  const assignees = p.private ? [owner] : p.everyone ? B.users.map(u => u.id) : p.assignees.slice();
-  return Object.assign({}, old || {}, p, {id: old ? old.id : 'tmp' + Date.now(), owner, assignees,
-    created: old ? old.created : Date.now(), updated: Date.now(), interval: Number(p.interval), priority: Number(p.priority), maxPerDay: Number(p.maxPerDay) || 0});
+  const assignees = p.private ? [owner] : p.everyone ? B.users.map(u => u.id) : (p.assignees || []).slice();
+  return Object.assign({}, old || {}, p, {id: old ? old.id : 'tmp' + (p.cid || Date.now()), owner, assignees,
+    created: old ? old.created : Date.now(), updated: Date.now(), interval: Number(p.interval) || 0, priority: Number(p.priority) || 3, maxPerDay: Number(p.maxPerDay) || 0});
+}
+function forget(){
+  TOKEN = ''; B = null; PUSH = {state:'unknown'}; VIEW = 'today'; OUT = []; clearTimeout(RETRY_T);
+  store.set('tawasaw_token', null); store.set(CACHE_KEY, null); saveOut(); saveCfg('');
+  try { navigator.clearAppBadge && navigator.clearAppBadge().catch(() => {}); } catch(e){}
 }
 async function logout(){
-  if (!(await ask('تسجيل الخروج من هذا الجهاز؟ ستتوقف إشعاراتك عليه.', 'خروج'))) return;
-  try { if (PUSH_OK) { const reg = await swReg(); const sub = await reg.pushManager.getSubscription(); if (sub) { await call('unsubscribe', {endpoint: sub.endpoint}).catch(() => {}); await sub.unsubscribe(); } } } catch(e){}
-  TOKEN = ''; B = null; PUSH = {state:'unknown'}; VIEW = 'today';
-  store.set('tawasaw_token', null); store.set(CACHE_KEY, null); saveCfg('');
+  const msg = OUT.length ? 'لديك تغييرات لم تُرسل بعد (لا يوجد اتصال) وستضيع. تسجيل الخروج؟' : 'تسجيل الخروج من هذا الجهاز؟ ستتوقف إشعاراتك عليه.';
+  if (!(await ask(msg, 'خروج'))) return;
+  try { if (PUSH_OK) { const reg = await swReg(); const sub = await reg.pushManager.getSubscription(); if (sub) { await call('unsubscribe', {endpoint: sub.endpoint}, 8000).catch(() => {}); await sub.unsubscribe(); } } } catch(e){}
+  forget();
   showLogin();
 }
 
@@ -831,6 +981,8 @@ const ACT = {
   nav: el => { VIEW = el.dataset.v; window.scrollTo(0, 0); render(); window.scrollTo(0, 0); },
   ans: el => answer(el.dataset.id, el.dataset.v),
   nudge: el => { haptic(); run(() => call('nudge', {taskId:el.dataset.id, userId:el.dataset.u}), 'وصله تنبيهك 👋'); },
+  noPush: el => toast('🔕 ' + user(el.dataset.u).name + ' لم يفعّل الإشعارات بعد — اطلب منه يفتح التطبيق ويضغط «تفعيل الإشعارات»'),
+  close: () => closeSheet(),
   newTask: () => openEditor(null),
   preset: el => openEditor(null, PRESETS[+el.dataset.i]),
   editTask: el => { if (el.dataset.id.startsWith('tmp')) return toast('لحظة… جارٍ حفظ المهمة'); openEditor(B.tasks.find(t => t.id === el.dataset.id)); },
@@ -840,37 +992,44 @@ const ACT = {
   logout: () => logout(),
   changePin: () => pinSheet(false),
   delSheet: () => {
-    $('#sheet').innerHTML = `<div class="sheet-wrap"><div class="sheet-bg" data-act="pin-close"></div><div class="sheet" role="dialog" aria-modal="true">
+    if (B.me.admin && B.users.length > 1) return toast('أنت صاحب التطبيق — احذف أصحابك أولاً قبل حذف حسابك', true);
+    setSheet(`<div class="sheet-wrap"><div class="sheet-bg" data-act="close"></div><div class="sheet" role="dialog" aria-modal="true">
       <div class="sheet-grip"></div>
-      <div class="sheet-head"><h2>حذف حسابي</h2><button class="icon-btn" data-act="pin-close" aria-label="إغلاق">✕</button></div>
-      <p class="summary-text" style="margin:0 0 12px">سيُحذف حسابك ومهامك وسجلك نهائياً ولا يمكن التراجع.</p>
+      <div class="sheet-head"><h2>حذف حسابي</h2><button class="icon-btn" data-act="close" aria-label="إغلاق">✕</button></div>
+      <p class="summary-text" style="margin:0 0 12px">سيُحذف حسابك ومهامك الخاصة وسجلك نهائياً ولا يمكن التراجع. مهامك المشتركة تبقى لأصحابك.</p>
       <div class="field"><label>اكتب رمزك السري للتأكيد</label><input class="inp" id="del-pin" ${PIN_ATTRS} placeholder="••••"></div>
-      <div class="sheet-actions"><button class="btn primary" style="background:var(--no)" data-act="delMe">حذف نهائياً</button></div></div></div>`;
+      <div class="sheet-actions"><button class="btn primary" style="background:var(--no)" data-act="delMe">حذف نهائياً</button></div></div></div>`);
   },
   delMe: async () => {
     const pin = pinOf('#del-pin');
     if (!/^\d{4}$/.test(pin)) return toast('اكتب رمزك السري', true);
     const d = await run(() => call('deleteMe', {pin}));
-    if (d && d.deleted) { $('#sheet').innerHTML = ''; TOKEN = ''; B = null; store.set('tawasaw_token', null); store.set(CACHE_KEY, null); saveCfg(''); toast('حُذف حسابك'); showLogin(); }
+    if (d && d.deleted) { closeSheet(); forget(); toast('حُذف حسابك'); showLogin(); }
   },
-  'pin-close': () => { $('#sheet').innerHTML = ''; },
   'pin-save': async () => {
     const old = pinOf('#pin-old'), pin = pinOf('#pin-new');
     if (!/^\d{4}$/.test(pin)) return toast('الرمز السري ٤ أرقام', true);
     if (pin !== pinOf('#pin-new2')) return toast('الرمزان غير متطابقين', true);
+    if ($('#pin-old') && !/^\d{4}$/.test(old)) return toast('اكتب رمزك الحالي', true);
+    const box = $('#sheet');
     const d = await run(() => call('setPin', {oldPin: old, pin}), 'حُفظ الرمز السري 🔒');
-    if (d) $('#sheet').innerHTML = '';
+    if (d) { const f = box.querySelector('[data-force]'); if (f) f.removeAttribute('data-force'); closeSheet(); }
   },
   share: async () => {
     const url = B.appUrl, text = 'انضم معي في «تواصَوا» نتواصى على الخير 🌿';
-    try { if (navigator.share) return await navigator.share({title:'تواصَوا', text, url}); } catch(e){ return; }
-    const el = $('#applink'); el.select(); let ok = false; try { ok = document.execCommand('copy'); } catch(e){}
-    toast(ok ? 'نُسخ الرابط ✓' : 'انسخ الرابط يدوياً');
+    if (navigator.share) { try { await navigator.share({title:'تواصَوا', text, url}); } catch(e){} return; }
+    let ok = false;
+    try { await navigator.clipboard.writeText(url); ok = true; } catch(e){ const el = $('#applink'); el.select(); try { ok = document.execCommand('copy'); } catch(_){} }
+    toast(ok ? 'نُسخ الرابط ✓ أرسله لصاحبك' : 'انسخ الرابط يدوياً');
   },
   pickColor: el => { B.me.color = el.dataset.v; document.querySelectorAll('.colors button').forEach(b => b.classList.toggle('on', b === el)); },
-  saveMe: () => run(() => call('updateMe', {name:$('#s-name').value, quietStart:$('#s-qs').value, quietEnd:$('#s-qe').value, paused:$('#s-paused').checked, color:B.me.color}), 'حُفظ ✓'),
-  rmUser: async el => { if (await ask('حذف هذا الشخص ومهامه؟ لا يمكن التراجع.', 'حذف')) run(() => call('removeUser', {id:el.dataset.id}), 'حُذف'); },
-  'e-close': () => closeEditor(),
+  saveMe: () => {
+    const name = $('#s-name').value.trim();
+    if (!name) return toast('اكتب اسمك', true);
+    run(() => call('updateMe', {name, quietStart:$('#s-qs').value, quietEnd:$('#s-qe').value, paused:$('#s-paused').checked, color:B.me.color}), 'حُفظ ✓')
+      .then(d => { if (d) store.set('tawasaw_name', name); });
+  },
+  rmUser: async el => { if (await ask('حذف «' + user(el.dataset.id).name + '»؟ تُحذف مهامه الخاصة وسجله، ومهامه المشتركة تنتقل إليك.', 'حذف')) run(() => call('removeUser', {id:el.dataset.id}), 'حُذف'); },
   'e-emo': () => { E._emo = !E._emo; renderEditor(); },
   'e-adv': () => { E._adv = !E._adv; renderEditor(); },
   'e-set': el => { const k = el.dataset.k, v = el.dataset.v;
@@ -885,8 +1044,13 @@ const ACT = {
   pastSheet: () => { PAST = addDays(B.today, -1); pastSheet(); },
   'past-day': el => { PAST = el.dataset.v; pastSheet(); },
   'past-ans': el => answerPast(el.dataset.id, el.dataset.v, PAST),
-  'past-close': () => { PAST = null; $('#sheet').innerHTML = ''; },
-  snooze: el => { const k = el.dataset.id + '|' + B.me.id, tk = B.tasks.find(x => x.id === el.dataset.id); B.notif[k] = {c:0, l:0, z:1, d: tk ? taskDate(tk) : B.today}; haptic(); render(); toast('حسناً، نذكّرك غداً 🤍'); bg('snooze', {taskId: el.dataset.id}); },
+  snooze: el => {
+    const id = el.dataset.id, tk = B.tasks.find(x => x.id === id); if (!tk) return;
+    if (String(id).startsWith('tmp')) return toast('لحظة… جارٍ حفظ المهمة');
+    const d = taskDate(tk);
+    B.notif[id + '|' + B.me.id] = {c:0, l:0, z:1, d}; haptic(); render(); closeNotifs(id);
+    toast('حسناً، نذكّرك غداً 🤍'); bg('snooze', {taskId: id, date: d});
+  },
   'e-weekly': el => { E.weekly = el.dataset.v === '1'; if (E.weekly) { if (E.start < '12:00') E.start = '20:00'; E.interval = 0; } else if (!E.interval) { E.interval = 60; E.end = '22:00'; } renderEditor(); },
   'e-mode': el => { E.mode = el.dataset.v; if (E.mode === 'pick' && !E.assignees.length) E.assignees = [B.me.id]; renderEditor(); },
   'e-who': el => { const id = el.dataset.id; E.assignees = E.assignees.includes(id) ? E.assignees.filter(x => x !== id) : [...E.assignees, id]; renderEditor(); },
@@ -897,8 +1061,10 @@ const ACT = {
     if (E.mode === 'pick' && !E.assignees.length) return toast('اختر شخصاً واحداً على الأقل', true);
     if (!E.days.length || (!E.weekly && toMin(E.end) === toMin(E.start))) return toast('راجع الأيام والأوقات', true);
     if (E.weekly) { E.end = '23:59'; E.interval = 0; }
-    const isNew = !E.id, payload = Object.assign({}, E, {private: E.mode === 'me', everyone: E.mode === 'all'});
+    if (E.link && !/^\S+\.\S+$/.test(E.link.trim().replace(/^https?:\/\//i, ''))) return toast('الرابط غير صحيح — انسخه كاملاً', true);
+    const isNew = !E.id, payload = Object.assign({}, E, {title: E.title.trim(), private: E.mode === 'me', everyone: E.mode === 'all'});
     delete payload._adv; delete payload._emo; delete payload.mode; delete payload._pickFrom;
+    if (isNew) payload.cid = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);   // يمنع التكرار لو أُعيد الإرسال
     const old = isNew ? null : B.tasks.find(t => t.id === E.id);
     const t = localTask(payload, old);
     if (old) B.tasks[B.tasks.indexOf(old)] = t; else B.tasks.push(t);
@@ -929,9 +1095,15 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('input', e => {
   const el = e.target;
-  if (el.dataset.bind && E && el.type !== 'checkbox') { E[el.dataset.bind] = el.value; $('#e-preview').innerHTML = previewHTML(); }
+  if (el.dataset.bind && E && el.type !== 'checkbox') {
+    E[el.dataset.bind] = el.value; $('#e-preview').innerHTML = previewHTML();
+    if ((el.dataset.bind === 'start' || el.dataset.bind === 'end') && $('#e-night')) $('#e-night').innerHTML = nightHint();
+  }
 });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && E) closeEditor(); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeSheet(true);
+  if (e.key === 'Enter' && e.target.dataset && e.target.dataset.bind === 'title') e.target.blur();
+});
 
 /* ===================== الدخول ===================== */
 function splash(inner){ $('#root').innerHTML = `<div class="splash"><div style="width:100%">${inner}</div></div>`; }
@@ -940,7 +1112,7 @@ function showLogin(mode){
   splash(`<div class="brand">تواصَوا</div><p class="ayah">وَتَوَاصَوْا بِالْحَقِّ وَتَوَاصَوْا بِالصَّبْرِ</p>
     <div class="card">
       <div class="seg" style="margin-bottom:14px"><button class="${!isNew ? 'on' : ''}" id="tab-login">دخول</button><button class="${isNew ? 'on' : ''}" id="tab-join">أنا جديد</button></div>
-      <div class="field"><label>الاسم</label><input class="inp" id="lg-name" maxlength="30" placeholder="اسمك" autocomplete="username"></div>
+      <div class="field"><label>الاسم</label><input class="inp" id="lg-name" maxlength="30" placeholder="اسمك" autocomplete="username" value="${isNew ? '' : esc(store.get('tawasaw_name') || '')}"></div>
       <div class="field"><label>${isNew ? 'اختر رمزاً سرياً (٤ أرقام)' : 'الرمز السري'}</label><input class="inp" id="lg-pin" ${PIN_ATTRS} placeholder="••••"></div>
       <button class="btn primary" id="lg-go">${isNew ? 'إنشاء حسابي' : 'دخول'}</button>
       <p class="hint" style="text-align:center">${isNew ? 'احفظ رمزك — تحتاجه عند الدخول من جهاز آخر' : 'أول مرة؟ اضغط «أنا جديد»'}</p>
@@ -951,13 +1123,23 @@ function showLogin(mode){
     const name = $('#lg-name').value.trim(), pin = pinOf('#lg-pin');
     if (!name) return toast('اكتب اسمك', true);
     if (!/^\d{4}$/.test(pin)) return toast('الرمز السري ٤ أرقام (أرقام فقط)', true);
-    $('#lg-go').disabled = true;
-    try { TOKEN = (await call(isNew ? 'join' : 'login', {name, pin})).token; store.set('tawasaw_token', TOKEN); splash('<div class="brand">تواصَوا</div><div class="loader"></div>'); start(); }
-    catch(e){ toast(e.message, true); $('#lg-go').disabled = false; }
+    if (go.busy) return; go.busy = true;
+    $('#lg-go').disabled = true; $('#lg-go').textContent = 'لحظة…';
+    try {
+      TOKEN = (await call(isNew ? 'join' : 'login', {name, pin})).token;
+      store.set('tawasaw_token', TOKEN); store.set('tawasaw_name', name);
+      splash('<div class="brand">تواصَوا</div><div class="loader"></div>'); start();
+    } catch(e){
+      toast(e.message, true); go.busy = false;
+      if ($('#lg-go')) { $('#lg-go').disabled = false; $('#lg-go').textContent = isNew ? 'إنشاء حسابي' : 'دخول'; }
+      if (!isNew && $('#lg-pin')) { $('#lg-pin').value = ''; $('#lg-pin').focus(); }
+    }
   };
   $('#lg-go').onclick = go;
   $('#lg-pin').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
-  $('#lg-pin').addEventListener('input', e => { if (/^\d{4}$/.test(digits(e.target.value)) && $('#lg-name').value.trim()) go(); });
+  // في الدخول: يكفي كتابة الرقم الرابع. في التسجيل: ننتظر الضغط على الزر حتى يتأكد من رمزه
+  if (!isNew) $('#lg-pin').addEventListener('input', e => { if (/^\d{4}$/.test(digits(e.target.value)) && $('#lg-name').value.trim()) go(); });
+  if (!isNew && $('#lg-name').value) $('#lg-pin').focus();
 }
 
 /* ===================== البداية ===================== */
@@ -967,33 +1149,51 @@ async function start(){
   // ١) اعرض آخر نسخة محفوظة فوراً (إن كانت لليوم نفسه)
   try {
     const c = JSON.parse(store.get(CACHE_KEY) || 'null');
-    if (!B && c && c.b && c.b.me && c.b.today === dateIn(c.b.tz)) applyBoot(c.b, c.at);
+    if (!B && c && c.b && c.b.me && Date.now() - c.at < 4 * 86400000) applyBoot(c.b, c.at);
   } catch(e){}
+  pump();
   // ٢) ثم حدّث من الخادم بهدوء
   syncing(true);
-  try { applyBoot(await call('boot')); }
+  try { applyBoot(await call('boot')); }   // التغييرات غير المرسلة تُعاد فوقها (applyLocal)
   catch(e){
     syncing(false);
-    if (/اختر اسمك/.test(e.message)) { TOKEN = ''; store.set('tawasaw_token', null); store.set(CACHE_KEY, null); return showLogin(); }
+    if (/اختر اسمك/.test(e.message)) { forget(); return showLogin(); }
     if (!B) return splash(`<div class="brand">تواصَوا</div><p>${esc(e.message)}</p><button class="btn ghost small" style="color:#fff;background:rgba(255,255,255,.15)" onclick="location.reload()">إعادة المحاولة</button>`);
-    toast('تعرض آخر نسخة — تعذّر التحديث', true);
+    if (e.net) { OFFLINE = true; render(); } else toast('تعرض آخر نسخة — تعذّر التحديث', true);
   }
   syncing(false);
+  const wantNew = new URLSearchParams(location.search).get('new');
   if (history.replaceState && location.search) history.replaceState(null, '', location.pathname);
   syncPush().then(() => B && !E && render());
   if (!B.me.hasPin) pinSheet(true);
+  else if (wantNew) openEditor(null);     // اختصار «مهمة جديدة» من أيقونة التطبيق
   if (!STARTED) {
     STARTED = true;
-    if (SW_OK) navigator.serviceWorker.addEventListener('message', ev => { if (ev.data && ev.data.type === 'refresh') refresh(); });
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
-    setInterval(() => { if (B && !E && VIEW === 'today' && document.visibilityState === 'visible') render(); }, 60000);
+    if (SW_OK) navigator.serviceWorker.addEventListener('message', ev => { if (ev.data && ev.data.type === 'refresh') refresh(true); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible' || !B) return;
+      rollover(); RETRY_N = 0; pump(); refresh();
+    });
+    setInterval(() => {
+      if (!B || document.visibilityState !== 'visible') return;
+      if (rollover()) return;
+      if (!E && !$('#sheet').firstElementChild && VIEW === 'today') render();
+      if (Date.now() - LAST_SYNC > 180000) refresh();   // يرى إنجاز صاحبه دون أن يغلق التطبيق
+    }, 60000);
   }
+}
+/** بعد منتصف الليل: انتقل لليوم الجديد فوراً */
+function rollover(){
+  const d = tzNow().date;
+  if (!B || d === B.today) return false;
+  B.today = d; if (!E) render(); refresh(true);
+  return true;
 }
 /* تحديث تلقائي: عند نزول نسخة جديدة يُعاد تحميل التطبيق مرة واحدة */
 if (SW_OK) {
   const hadController = !!navigator.serviceWorker.controller;
   let reloaded = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded && !E) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded && !E && !$('#sheet').firstElementChild) { reloaded = true; location.reload(); } });
   swReg().then(r => { r.update().catch(() => {}); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') r.update().catch(() => {}); }); }).catch(() => {});
 }
 start();

@@ -2,7 +2,7 @@
  * ١) يحفظ ملفات التطبيق على الجهاز ليفتح فوراً (وحتى بدون إنترنت)
  * ٢) يستقبل الإشعارات ويعرضها، ويسجّل «نعم» من الإشعار نفسه
  */
-const SHELL = 'tawasaw-shell-v5';
+const SHELL = 'tawasaw-shell-v6';
 const CFG_CACHE = 'tawasaw-cfg';
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
@@ -23,7 +23,7 @@ async function networkFirst(req) {
   try {
     const res = await Promise.race([
       fetch(req, { cache: 'no-cache' }),   // تجاوز ذاكرة المتصفح: يجلب أحدث نسخة دائماً
-      new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 6000)),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 4000)),
     ]);
     if (res && res.ok) cache.put(req, res.clone());
     return res;
@@ -69,15 +69,30 @@ async function api(action, payload) {
   return j.data;
 }
 
+/* آخر إشعار عرضه هذا الجهاز — حتى يأخذ كل جهاز نصيبه ولا يتكرر عليه شيء */
+async function getSince() {
+  try { const r = await (await caches.open(CFG_CACHE)).match('/__tawasaw_since'); return r ? Number(await r.text()) || 0 : 0; } catch (e) { return 0; }
+}
+async function setSince(v) {
+  try { await (await caches.open(CFG_CACHE)).put('/__tawasaw_since', new Response(String(v))); } catch (e) {}
+}
+
 self.addEventListener('push', e => e.waitUntil((async () => {
-  let items = null;
-  try { items = (await api('pending')).items; } catch (err) { items = null; }
+  let items = null, last = null;
+  try {
+    const d = await api('pending', { since: (await getSince()) || Date.now() - 15 * 60000 });
+    items = d.items || []; last = d.last || null;
+    if (items.length) await setSince(Math.max.apply(null, items.map(n => n.ts || 0)));
+  } catch (err) { items = null; }
   if (items === null) items = [{ title: 'تواصَوا', body: 'لديك تذكير جديد — اضغط للفتح', tag: 'generic' }];
-  if (!items.length) return;
+  // لا جديد: نعرض آخر تذكير بهدوء (يحل محل نفسه) لأن المتصفح يشترط إظهار إشعار لكل تنبيه
+  let quiet = false;
+  if (!items.length) { if (!last) return; items = [last]; quiet = true; }
   await Promise.all(items.map(n => self.registration.showNotification(n.title, {
     body: n.body,
     tag: n.tag || n.id,
-    renotify: true,
+    renotify: !quiet,
+    silent: quiet,
     dir: 'rtl',
     lang: 'ar',
     icon: 'icon-192.png',
@@ -102,20 +117,13 @@ self.addEventListener('notificationclick', e => {
     e.waitUntil(self.clients.openWindow(link));
     return;
   }
-  if (taskId && e.action === 'later') {
-    e.waitUntil(api('snooze', { taskId }).then(() => self.registration.showNotification('حسناً، نذكّرك غداً 🤍', {
-      body: 'لا تذكير لهذه المهمة بقية اليوم', tag: 'ack', silent: true, dir: 'rtl', lang: 'ar', icon: 'icon-192.png',
-    })).catch(() => openApp()));
-    return;
-  }
-  if (taskId && (e.action === 'yes' || e.action === 'no')) {
+  if (taskId && (e.action === 'yes' || e.action === 'no' || e.action === 'later')) {
     e.waitUntil((async () => {
       try {
-        await api('answer', { taskId, value: e.action });
-        await self.registration.showNotification(e.action === 'yes' ? 'بارك الله فيك ✅' : 'سُجّلت إجابتك 🤍', {
-          body: 'توقّف التذكير لهذا اليوم', tag: 'ack', silent: true, dir: 'rtl', lang: 'ar', icon: 'icon-192.png',
-        });
-        setTimeout(() => self.registration.getNotifications({ tag: 'ack' }).then(l => l.forEach(x => x.close())), 4000);
+        if (e.action === 'later') await api('snooze', { taskId });
+        else await api('answer', { taskId, value: e.action });
+        await ack(e.action === 'yes' ? 'بارك الله فيك ✅' : e.action === 'later' ? 'حسناً، نذكّرك غداً 🤍' : 'سُجّلت إجابتك 🤍',
+          e.action === 'later' ? 'لا تذكير لهذه المهمة بقية اليوم' : 'توقّف التذكير لهذه المهمة');
         const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
         wins.forEach(w => w.postMessage({ type: 'refresh' }));
       } catch (err) {
@@ -126,6 +134,13 @@ self.addEventListener('notificationclick', e => {
   }
   e.waitUntil(openApp());
 });
+
+/** تأكيد صغير صامت يختفي وحده بعد ثوانٍ */
+async function ack(title, body) {
+  await self.registration.showNotification(title, { body, tag: 'ack', silent: true, dir: 'rtl', lang: 'ar', icon: 'icon-192.png', badge: 'icon-192.png' });
+  await new Promise(r => setTimeout(r, 3500));
+  (await self.registration.getNotifications({ tag: 'ack' })).forEach(x => x.close());
+}
 
 async function openApp() {
   const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
